@@ -1,0 +1,24 @@
+[build-system]
+requires = ["scikit-build-core>=0.9.0", "pybind11>=2.12"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "itm-pybind"
+version = "0.1.0"
+description = "Python bindings for NTIA ITS Irregular Terrain Model (ITM) C++"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Simon" }]
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+test = ["pytest>=7.0"]
+
+[tool.scikit-build]
+cmake.version = ">=3.20"
+wheel.packages = ["src/itm_pybind"]
+build.verbose = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
