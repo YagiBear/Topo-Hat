@@ -291,7 +291,19 @@ struct HeightArg {
   double scalar = 0.0;
 };
 
+// Text, bytes, None, other objects and complex numbers are not numbers, even where numpy could convert them.
+void reject_non_numeric(const py::object &obj, const char *name) {
+  py::array raw = py::array::ensure(obj);
+  if (raw) {
+    const char k = raw.dtype().kind();
+    if (k == 'U' || k == 'S' || k == 'O' || k == 'c') {
+      throw py::type_error(std::string(name) + " must be a number or an array of numbers");
+    }
+  }
+}
+
 HeightArg parse_height(const py::object &obj, py::ssize_t n, const char *name) {
+  reject_non_numeric(obj, name);
   HeightArray a = HeightArray::ensure(obj);
   if (!a) throw py::type_error(std::string(name) + " must be a number or an array of numbers");
   HeightArg h;
@@ -309,7 +321,7 @@ HeightArg parse_height(const py::object &obj, py::ssize_t n, const char *name) {
   return h;
 }
 
-py::object itm_p2p_batch_impl(ProfileArray profiles, const py::object &offsets_obj, ProfileArray distances_km,
+py::object itm_p2p_batch_impl(ProfileArray profiles, const py::object &offsets_obj, const py::object &distances_obj,
                               const py::object &tx_obj, const py::object &rx_obj, double freq_mhz, int polarization,
                               int climate, double eps, double sgm, double ens0, int mdvar, double confidence,
                               double reliability, int threads) {
@@ -335,6 +347,9 @@ py::object itm_p2p_batch_impl(ProfileArray profiles, const py::object &offsets_o
   }
   if (op[count - 1] > static_cast<std::int64_t>(total)) throw py::value_error("offsets run past the end of profiles");
 
+  reject_non_numeric(distances_obj, "distances_km");
+  ProfileArray distances_km = ProfileArray::ensure(distances_obj);
+  if (!distances_km) throw py::type_error("distances_km must be an array of numbers");
   if (distances_km.ndim() != 1 || distances_km.shape(0) != n) {
     throw py::value_error("distances_km must be 1-D with one value per path");
   }
@@ -536,7 +551,7 @@ PYBIND11_MODULE(_native, m) {
 
   m.def(
       "itm_p2p_batch",
-      [](ProfileArray profiles, py::object offsets, ProfileArray distances_km, py::object tx_height_m,
+      [](ProfileArray profiles, py::object offsets, py::object distances_km, py::object tx_height_m,
          py::object rx_height_m, double freq_mhz, int polarization, int climate, double eps, double sgm, double ens0,
          int mdvar, double confidence_pct, double reliability_pct, int threads) {
         return itm_p2p_batch_impl(profiles, offsets, distances_km, tx_height_m, rx_height_m, freq_mhz, polarization,

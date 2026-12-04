@@ -159,3 +159,31 @@ def test_the_interpreter_lock_is_released_during_a_batch():
     stop.set()
     t.join()
     assert during > 1000
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"tx_height_m": "30"},
+        {"rx_height_m": None},
+        {"tx_height_m": ["30", "30", "30"]},
+        {"distances_km": ["5", "5", "5"]},
+    ],
+)
+def test_text_and_none_are_type_errors(over):
+    flat_arr, offsets = pack([flat()] * 3)
+    args = {"distances_km": np.full(3, 5.0), **BASE, **over}
+    kms = args.pop("distances_km")
+    with pytest.raises(TypeError):
+        itm_p2p_batch(flat_arr, offsets, kms, **args, threads=1)
+
+
+def test_numeric_height_forms_still_work_and_agree():
+    flat_arr, offsets = pack([flat()] * 3)
+    kms = np.full(3, 5.0)
+    runs = [
+        itm_p2p_batch(flat_arr, offsets, kms, **{**BASE, "tx_height_m": tx}, threads=1)
+        for tx in (np.float64(30.0), 30, [30, 30, 30])
+    ]
+    for other in runs[1:]:
+        assert all(np.array_equal(a, b, equal_nan=True) for a, b in zip(other, runs[0]))
