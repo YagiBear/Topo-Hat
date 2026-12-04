@@ -29,7 +29,8 @@ struct ItmFailure {
 
 using ProfileArray = py::array_t<double, py::array::c_style | py::array::forcecast>;
 
-std::vector<double> build_pfl(const ProfileArray &terrain_profile_m, double distance_km) {
+// Checks shared by build_pfl and itm_p2p_ex: distance, 1-D, length >= 2, finite samples.
+void validate_profile(const ProfileArray &terrain_profile_m, double distance_km) {
   if (!(std::isfinite(distance_km) && distance_km > 0.0)) {
     throw py::value_error("distance_km must be finite and > 0");
   }
@@ -43,6 +44,18 @@ std::vector<double> build_pfl(const ProfileArray &terrain_profile_m, double dist
     throw py::value_error("terrain_profile_m must have length >= 2");
   }
 
+  const double *src = terrain_profile_m.data();
+  for (py::ssize_t i = 0; i < N; ++i) {
+    if (!std::isfinite(src[i])) {
+      throw py::value_error("terrain_profile_m contains non-finite values");
+    }
+  }
+}
+
+std::vector<double> build_pfl(const ProfileArray &terrain_profile_m, double distance_km) {
+  validate_profile(terrain_profile_m, distance_km);
+
+  const py::ssize_t N = terrain_profile_m.shape(0);
   const py::ssize_t np = N - 1;
   const double dx = (distance_km * 1000.0) / static_cast<double>(np);
 
@@ -53,11 +66,7 @@ std::vector<double> build_pfl(const ProfileArray &terrain_profile_m, double dist
 
   const double *src = terrain_profile_m.data();
   for (py::ssize_t i = 0; i < N; ++i) {
-    const double v = src[i];
-    if (!std::isfinite(v)) {
-      throw py::value_error("terrain_profile_m contains non-finite values");
-    }
-    pfl[static_cast<std::size_t>(2 + i)] = v;
+    pfl[static_cast<std::size_t>(2 + i)] = src[i];
   }
 
   return pfl;
@@ -255,27 +264,15 @@ topohat::PathResult itm_p2p_ex_impl(ProfileArray terrain_profile_m, double dista
   validate_radio_common(freq_mhz, polarization, climate, eps, sgm, ens0, mdvar);
   validate_cr_percentages(confidence, reliability);
 
-  if (!(std::isfinite(distance_km) && distance_km > 0.0)) {
-    throw py::value_error("distance_km must be finite and > 0");
-  }
-  if (terrain_profile_m.ndim() != 1) {
-    throw py::value_error("terrain_profile_m must be 1-D");
-  }
+  validate_profile(terrain_profile_m, distance_km);
   const py::ssize_t N = terrain_profile_m.shape(0);
-  if (N < 2) {
-    throw py::value_error("terrain_profile_m must have length >= 2");
-  }
   const double *src = terrain_profile_m.data();
-  for (py::ssize_t i = 0; i < N; ++i) {
-    if (!std::isfinite(src[i])) {
-      throw py::value_error("terrain_profile_m contains non-finite values");
-    }
-  }
 
   const topohat::RadioParams rp{freq_mhz, polarization, climate, eps, sgm, ens0, mdvar, confidence, reliability};
   std::vector<double> scratch;
   topohat::PathResult res;
   {
+    // terrain_profile_m (and so src) stays referenced for the whole call; the core re-checks the samples itself.
     py::gil_scoped_release release;
     res = topohat::p2p_cr_path(src, static_cast<std::ptrdiff_t>(N), distance_km, tx_height_m, rx_height_m, rp, scratch);
   }

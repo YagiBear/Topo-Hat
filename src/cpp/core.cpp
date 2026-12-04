@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 
+#include "Errors.h"
 #include "codes.h"
 #include "itm.h"
 
@@ -25,8 +26,8 @@ PathResult p2p_cr_path(const double *elev, std::ptrdiff_t n, double distance_km,
                        double rx_height_m, const RadioParams &rp, std::vector<double> &pfl_scratch) {
   if (!(std::isfinite(distance_km) && distance_km > 0.0)) return failure(kErrPathTooShort);
   if (n < 2) return failure(kErrProfileTooShort);
-  if (!height_ok(tx_height_m)) return failure(1000);
-  if (!height_ok(rx_height_m)) return failure(1001);
+  if (!height_ok(tx_height_m)) return failure(ERROR__TX_TERMINAL_HEIGHT);
+  if (!height_ok(rx_height_m)) return failure(ERROR__RX_TERMINAL_HEIGHT);
   for (std::ptrdiff_t i = 0; i < n; ++i) {
     if (!std::isfinite(elev[i])) return failure(kErrNonFiniteElevation);
   }
@@ -43,7 +44,11 @@ PathResult p2p_cr_path(const double *elev, std::ptrdiff_t n, double distance_km,
   const int rc = ITM_P2P_CR_Ex(tx_height_m, rx_height_m, pfl_scratch.data(), rp.climate, rp.ens0, rp.freq_mhz,
                                rp.polarization, rp.eps, rp.sgm, rp.mdvar, rp.confidence_pct, rp.reliability_pct,
                                &loss, &warnings, &iv);
-  if (rc != 0 && rc != 1) return failure(rc);  // SUCCESS = 0, SUCCESS_WITH_WARNINGS = 1
+  if (rc != SUCCESS && rc != SUCCESS_WITH_WARNINGS) {
+    PathResult r = failure(rc);
+    r.warnings = static_cast<std::uint32_t>(warnings);
+    return r;
+  }
   if (!std::isfinite(loss)) return failure(kErrNonFiniteResult);
 
   PathResult r{};

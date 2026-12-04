@@ -27,8 +27,9 @@ struct PathResult {
   double d_hzn_tx_m, d_hzn_rx_m, theta_hzn_tx, theta_hzn_rx, delta_h_m, free_space_loss_db;
 };
 
-// Checks the path, then calls ITM_P2P_CR_Ex. On any error: loss_db is NaN, error is set and every
-// other field is 0. pfl_scratch is reused between calls. Does not touch Python.
+// Checks the path, then calls ITM_P2P_CR_Ex. On any error: loss_db is NaN, error is set, and mode and
+// the six intermediate values are 0. When the error is NTIA's own return code, warnings keeps NTIA's
+// warnings mask; for errors the core raises itself (2001, 2003, 1000, 1001, 2002, 2004) warnings is 0. pfl_scratch is reused between calls. Does not touch Python.
 // Throws nothing but std::bad_alloc. Shared radio parameters are not validated here.
 PathResult p2p_cr_path(const double *elev, std::ptrdiff_t n, double distance_km, double tx_height_m,
                        double rx_height_m, const RadioParams &rp, std::vector<double> &pfl_scratch);

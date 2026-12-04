@@ -110,3 +110,14 @@ def test_result_is_read_only_and_has_a_repr():
     text = repr(r)
     assert "line_of_sight" in text and "112.00" in text
     assert mode_name(r.mode) == "line_of_sight"
+
+
+def test_ntia_error_carries_the_same_warnings_as_the_plain_call():
+    profile = np.array([0.0, 1e300, 0.0, 1e300, 0.0])
+    with pytest.raises(ItmError) as plain:
+        itm_p2p_loss_db(terrain_profile_m=profile, distance_km=5.0, **BASE)
+    with pytest.raises(ItmError) as extended:
+        ex(profile, 5.0)
+    assert extended.value.code == plain.value.code == ERROR__SURFACE_REFRACTIVITY_SMALL
+    assert extended.value.warnings == plain.value.warnings
+    assert extended.value.warnings != 0
