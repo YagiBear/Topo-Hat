@@ -10,11 +10,11 @@
 - The constants `ERROR__*`, `WARN__*` and `MODE__*`, and the helpers `error_name`, `error_meaning`, `warning_names` and `mode_name`.
 - Package error codes 2000 to 2004 (2000 is reserved and not returned yet).
 - All four existing functions are now importable from the top level of `itm_pybind`.
-- Wheels for Linux aarch64 and for CPython 3.13, in addition to x86_64 on CPython 3.11 and 3.12.
+- Wheels for CPython 3.11, 3.12 and 3.13 on Linux x86_64 and aarch64.
 
 ### Fixed
 
-- The wheel build.
+- Linux wheels now build. The 0.1.0 wheel build failed at link time.
 
 ### Changed
 

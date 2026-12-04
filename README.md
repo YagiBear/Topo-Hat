@@ -10,7 +10,7 @@ The package does one job: it turns a terrain profile and radio settings into a b
 pip install itm-pybind
 ```
 
-Wheels are built for CPython 3.11, 3.12 and 3.13 on Linux x86_64 and aarch64 (manylinux). Until the first release is on PyPI, the same wheels are attached to each GitHub release. Other platforms build from source and are not tested. A source build needs CMake and a C++17 compiler.
+Wheels are built for CPython 3.11, 3.12 and 3.13 on Linux x86_64 and aarch64 (manylinux_2_28, so they need glibc 2.28 or newer). Until the first release is on PyPI, the same wheels are attached to each GitHub release. Other platforms build from source and are not tested. A source build needs CMake and a C++17 compiler.
 
 From a source checkout:
 
@@ -50,7 +50,19 @@ print(itm_area_tls_loss_db(
 ))
 ```
 
-`polarization` is 0 for horizontal and 1 for vertical. `climate` is NTIA's radio climate number (1 to 7). `eps`, `sgm`, `ens0` and `mdvar` default to 15.0, 0.005, 301.0 and 12. `confidence_pct` and `reliability_pct` default to 50. They are percentages strictly between 0 and 100 and may have a fractional part, for example 97.5.
+`eps`, `sgm`, `ens0` and `mdvar` default to 15.0, 0.005, 301.0 and 12. `confidence_pct` and `reliability_pct` default to 50. Values outside these ranges raise `ValueError`:
+
+| Argument | Valid values |
+|---|---|
+| `tx_height_m`, `rx_height_m` | 0.5 to 3000 m |
+| `freq_mhz` | 20 to 20000 MHz |
+| `ens0` | 250 to 400 |
+| `eps` | greater than 1 |
+| `sgm` | greater than 0 |
+| `confidence_pct`, `reliability_pct`, `time_pct`, `location_pct`, `situation_pct` | strictly between 0 and 100; may have a fractional part, for example 97.5 |
+| `polarization` | 0 horizontal, 1 vertical |
+| `climate` | 1 equatorial, 2 continental subtropical, 3 maritime subtropical, 4 desert, 5 continental temperate, 6 maritime temperate over land, 7 maritime temperate over sea |
+| `mdvar` | 0 single message, 1 accidental, 2 mobile, 3 broadcast; adding 10 and/or 20 to one of these gives 10 to 13, 20 to 23 and 30 to 33, which are also accepted; see NTIA's ITM documentation for what the +10 and +20 variants do. Default 12 |
 
 ### Terrain profile contract
 
@@ -88,7 +100,7 @@ The attributes are read-only:
 | `warnings` | Bit mask of `WARN__*` flags |
 | `warning_names` | The same warnings as a tuple of names |
 | `mode` | Propagation mode: `MODE__LINE_OF_SIGHT` (1), `MODE__DIFFRACTION` (2) or `MODE__TROPOSCATTER` (3); `MODE__NOT_SET` is 0 |
-| `d_hzn_tx_m`, `d_hzn_rx_m` | Horizon distance of the transmitter and receiver, metres |
+| `d_hzn_tx_m`, `d_hzn_rx_m` | NTIA's horizon distance for the transmitter and for the receiver, metres. On a line-of-sight path these are NTIA's smooth-earth estimates and can be longer than the path (for example 22.5 km on a 5 km flat path with a 30 m antenna) |
 | `theta_hzn_tx`, `theta_hzn_rx` | Horizon angle of the transmitter and receiver, radians |
 | `delta_h_m` | Terrain irregularity of the path, metres |
 | `free_space_loss_db` | Free-space loss for the same distance and frequency, dB |
@@ -119,7 +131,7 @@ print(error_name(int(result.errors[2])))  # ERROR__PROFILE_TOO_SHORT
 ```
 
 - Path `i` uses `profiles[offsets[i]:offsets[i + 1]]` and `distances_km[i]`. `offsets` must be integers (floats raise), must not be negative, must not decrease and must not run past the end of `profiles`.
-- `tx_height_m` and `rx_height_m` are either one number for all paths or a 1-D array with one value per path.
+- `tx_height_m` and `rx_height_m` are either one number for all paths or a 1-D array with one value per path. A single number outside 0.5 to 3000 m raises `ValueError`. An element of an array that is not a finite number in that range fails only its own path: code 1000 (transmitter) or 1001 (receiver). For example, `tx_height_m=[0.1, 30.0]` on two paths gives `errors == [1000, 0]`.
 - The result is a `BatchResult` named tuple, so you can unpack it or use the names. Each array has one value per path:
 
   | Field | dtype | Meaning |
@@ -127,11 +139,11 @@ print(error_name(int(result.errors[2])))  # ERROR__PROFILE_TOO_SHORT
   | `loss_db` | float64 | Loss in dB; NaN for a failed path |
   | `warnings` | uint32 | Warning bit mask; 0 for a failed path |
   | `mode` | uint8 | Propagation mode; 0 for a failed path |
-  | `errors` | int32 | 0 for a good path, otherwise an error code |
+  | `errors` | int32 | 0 for a good path, otherwise an error code (see below) |
 
-- A bad path never raises. It gets NaN loss, warnings 0, mode 0 and a non-zero code in `errors`, and the other paths are unaffected. Always check `errors` before you use `loss_db`.
-- Arguments shared by the whole batch (frequency, polarization, climate, `mdvar`, percentages, `threads`) are checked first, and a bad value raises `ValueError` before any path runs.
-- `threads=0` (the default) uses the machine's cores, at most 8. An explicit count is capped at 64, and a negative count raises. Threads are started for the call and joined before it returns; nothing keeps running afterwards. A batch of 32 paths or fewer runs on the calling thread. The GIL is released while the paths compute.
+- A bad path does not raise. It gets NaN loss, warnings 0, mode 0 and a non-zero code in `errors`, and the other paths are unaffected. `errors` holds 0 for a good path, NTIA's code (1000 to 1022; there is no 1015), or one of this package's codes 2001 to 2004 (2000 is reserved). Always check `errors` before you use `loss_db`.
+- Everything shared by the whole batch is checked before any path runs, and a bad value raises `ValueError`, or `TypeError` when a value cannot be read as numbers. That covers the radio arguments (`freq_mhz`, `polarization`, `climate`, `eps`, `sgm`, `ens0`, `mdvar`), the percentages, `threads`, the shape and dtype of `profiles`, `offsets` and `distances_km`, the offsets themselves, and a single-number height.
+- `threads=0` (the default) uses the number of cores the machine reports, at most 8. That number ignores CPU affinity and container limits, so pass an explicit `threads` inside a container with a CPU quota. An explicit count is capped at 64, and a negative count raises. Threads are started for the call and joined before it returns; nothing keeps running afterwards. A batch of 32 paths or fewer runs on the calling thread. The GIL is released while the paths compute.
 
 ## Errors and warnings
 
@@ -161,7 +173,7 @@ The module exports every code as a constant (`ERROR__*`, `WARN__*`, `MODE__*`) a
 - `warning_names(mask)`, which returns the names of the bits set in a mask
 - `mode_name(mode)`
 
-Codes 1000 to 1022 are NTIA's. This package adds these, which appear in the `errors` array of a batch:
+Codes 1000 to 1022 are NTIA's (there is no 1015). `itm_p2p_ex` raises them as `ItmError`; a batch reports them in `errors`, together with a failed per-path height (1000 for the transmitter, 1001 for the receiver). This package adds these codes:
 
 | Code | Name | Meaning |
 |---|---|---|
@@ -169,7 +181,7 @@ Codes 1000 to 1022 are NTIA's. This package adds these, which appear in the `err
 | 2001 | `ERROR__PATH_TOO_SHORT` | The path distance is not a finite number greater than zero |
 | 2002 | `ERROR__NON_FINITE_ELEVATION` | The profile holds a value that is not a finite number |
 | 2003 | `ERROR__PROFILE_TOO_SHORT` | The profile has fewer than 2 samples |
-| 2004 | `ERROR__NON_FINITE_RESULT` | The model reported success but the loss is not a finite number |
+| 2004 | `ERROR__NON_FINITE_RESULT` | The model reported success but the loss is not a finite number. A guard: `itm_p2p_ex` would raise it as `ItmError` and a batch would report it in `errors` |
 
 ## Predictions are estimates
 
@@ -181,7 +193,7 @@ Maintained for the author's needs. Issues and pull requests are welcome; there i
 
 ## Performance
 
-Compared to calling `itmlogic` (a pure-Python ITM port) from Python on identical synthetic inputs (mixed terrain profiles, 16 to 127 samples), a Linux dev measurement showed roughly 30 times lower mean latency per call for this wrapper (about 5 µs against about 150 µs per call in one run). Numbers vary by CPU and batch shape; repeat with `pip install itmlogic` and your own harness. The timings are in `docs/superpowers/perf/itm_pybind_synthetic_timing.csv`, written by `scripts/generate_benchmark_csv.py`.
+Compared to calling `itmlogic` (a pure-Python ITM port) from Python on identical synthetic inputs (mixed terrain profiles, 16 to 127 samples), a Linux dev measurement showed roughly 30 times lower mean latency per call for this wrapper (about 5 µs against about 150 µs per call in one run). Numbers vary by CPU and batch shape; repeat with `pip install itmlogic` and your own harness. The committed file `docs/superpowers/perf/itm_pybind_synthetic_timing.csv`, written by `scripts/generate_benchmark_csv.py`, holds timings of this package's native calls only; it does not contain the comparison numbers.
 
 For `itm_p2p_batch`, on a 20-core Linux x86_64 machine under moderate load, a batch of 20,000 paths of 301 samples took 0.104 s on one thread and 0.015 s on eight threads (about 5 µs and 0.75 µs per path).
 

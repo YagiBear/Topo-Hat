@@ -439,22 +439,27 @@ PYBIND11_MODULE(_native, m) {
     const topohat::CodeInfo *info = topohat::find_error(code);
     if (!info) throw py::value_error("unknown error code " + std::to_string(code));
     return info->name;
-  }, py::arg("code"));
+  }, "Return the name of an error code, for example error_name(1021). Code 0 gives \"SUCCESS\".\n"
+     "Raises ValueError for a code that is not known.", py::arg("code"));
 
   m.def("error_meaning", [](int code) -> std::string {
     if (code == 0) return "Successful execution";
     const topohat::CodeInfo *info = topohat::find_error(code);
     if (!info) throw py::value_error("unknown error code " + std::to_string(code));
     return info->meaning;
-  }, py::arg("code"));
+  }, "Return a one-line description of an error code, as a string. Code 0 gives a success message.\n"
+     "Raises ValueError for a code that is not known.", py::arg("code"));
 
-  m.def("warning_names", [](long long mask) { return warning_names_tuple(mask); }, py::arg("mask"));
+  m.def("warning_names", [](long long mask) { return warning_names_tuple(mask); },
+        "Return a tuple with the name of each warning flag that is set in the bit mask.\n"
+        "An empty mask gives an empty tuple.", py::arg("mask"));
 
   m.def("mode_name", [](int mode) -> std::string {
     const char *n = topohat::find_mode_name(mode);
     if (!n) throw py::value_error("unknown mode " + std::to_string(mode));
     return n;
-  }, py::arg("mode"));
+  }, "Return the name of a propagation mode number (0 to 3), for example \"line_of_sight\".\n"
+     "Raises ValueError for a number that is not a mode.", py::arg("mode"));
 
   m.def(
       "itm_p2p_loss_db",
@@ -465,6 +470,10 @@ PYBIND11_MODULE(_native, m) {
                                     polarization, climate, eps, sgm, ens0, mdvar,
                                     confidence_pct, reliability_pct);
       },
+      "Point-to-point basic transmission loss in dB for a terrain profile, using confidence and reliability.\n"
+      "terrain_profile_m holds evenly spaced elevations in metres along a path of distance_km kilometres.\n"
+      "Heights are in metres and freq_mhz is in MHz. Returns the loss as a float, in dB.\n"
+      "Raises ValueError for a bad argument and ItmError when NTIA reports an error.",
       py::kw_only(), py::arg("terrain_profile_m"), py::arg("distance_km"), py::arg("freq_mhz"), py::arg("tx_height_m"),
       py::arg("rx_height_m"), py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005,
       py::arg("ens0") = 301.0, py::arg("confidence_pct") = 50.0, py::arg("reliability_pct") = 50.0, py::arg("mdvar") = 12);
@@ -478,6 +487,10 @@ PYBIND11_MODULE(_native, m) {
                                         polarization, climate, eps, sgm, ens0, mdvar, time_pct, location_pct,
                                         situation_pct);
       },
+      "Point-to-point basic transmission loss in dB for a terrain profile, using time, location and situation percentages.\n"
+      "terrain_profile_m holds evenly spaced elevations in metres along a path of distance_km kilometres.\n"
+      "Heights are in metres and freq_mhz is in MHz. Returns the loss as a float, in dB.\n"
+      "Raises ValueError for a bad argument and ItmError when NTIA reports an error.",
       py::kw_only(), py::arg("terrain_profile_m"), py::arg("distance_km"), py::arg("freq_mhz"), py::arg("tx_height_m"),
       py::arg("rx_height_m"), py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005,
       py::arg("ens0") = 301.0, py::arg("mdvar") = 12, py::arg("time_pct"), py::arg("location_pct"),
@@ -492,6 +505,10 @@ PYBIND11_MODULE(_native, m) {
                                      tx_height_m, rx_height_m, polarization, climate, eps, sgm, ens0, mdvar,
                                      confidence_pct, reliability_pct);
       },
+      "Area-mode basic transmission loss in dB, using confidence and reliability.\n"
+      "There is no profile: delta_h_m (metres) describes the terrain irregularity, and the siting criteria are 0 to 2.\n"
+      "Distance is in km, heights in metres, freq_mhz in MHz. Returns the loss as a float, in dB.\n"
+      "Raises ValueError for a bad argument and ItmError when NTIA reports an error.",
       py::kw_only(), py::arg("distance_km"), py::arg("delta_h_m"), py::arg("tx_siting_criteria"),
       py::arg("rx_siting_criteria"), py::arg("freq_mhz"), py::arg("tx_height_m"), py::arg("rx_height_m"),
       py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005, py::arg("ens0") = 301.0,
@@ -506,12 +523,18 @@ PYBIND11_MODULE(_native, m) {
                                          tx_height_m, rx_height_m, polarization, climate, eps, sgm, ens0, mdvar,
                                          time_pct, location_pct, situation_pct);
       },
+      "Area-mode basic transmission loss in dB, using time, location and situation percentages.\n"
+      "There is no profile: delta_h_m (metres) describes the terrain irregularity, and the siting criteria are 0 to 2.\n"
+      "Distance is in km, heights in metres, freq_mhz in MHz. Returns the loss as a float, in dB.\n"
+      "Raises ValueError for a bad argument and ItmError when NTIA reports an error.",
       py::kw_only(), py::arg("distance_km"), py::arg("delta_h_m"), py::arg("tx_siting_criteria"),
       py::arg("rx_siting_criteria"), py::arg("freq_mhz"), py::arg("tx_height_m"), py::arg("rx_height_m"),
       py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005, py::arg("ens0") = 301.0,
       py::arg("mdvar") = 12, py::arg("time_pct"), py::arg("location_pct"), py::arg("situation_pct"));
 
-  py::class_<topohat::PathResult>(m, "P2PResult")
+  py::class_<topohat::PathResult>(m, "P2PResult",
+                                 "Result of itm_p2p_ex. Read-only attributes: loss_db, warnings, warning_names, mode,\n"
+                                 "d_hzn_tx_m, d_hzn_rx_m, theta_hzn_tx, theta_hzn_rx, delta_h_m and free_space_loss_db.")
       .def_property_readonly("loss_db", [](const topohat::PathResult &r) { return r.loss_db; })
       .def_property_readonly("warnings", [](const topohat::PathResult &r) { return static_cast<unsigned int>(r.warnings); })
       .def_property_readonly("warning_names",
@@ -545,6 +568,10 @@ PYBIND11_MODULE(_native, m) {
         return itm_p2p_ex_impl(terrain_profile_m, distance_km, freq_mhz, tx_height_m, rx_height_m, polarization, climate,
                                eps, sgm, ens0, mdvar, confidence_pct, reliability_pct);
       },
+      "Point-to-point loss like itm_p2p_loss_db, with more detail.\n"
+      "Returns a P2PResult with the loss in dB, the warning flags, the propagation mode, the horizon distances (m)\n"
+      "and angles (radians), the terrain irregularity (m) and the free-space loss (dB).\n"
+      "Raises ValueError for a bad argument and ItmError when NTIA reports an error.",
       py::kw_only(), py::arg("terrain_profile_m"), py::arg("distance_km"), py::arg("freq_mhz"), py::arg("tx_height_m"),
       py::arg("rx_height_m"), py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005,
       py::arg("ens0") = 301.0, py::arg("confidence_pct") = 50.0, py::arg("reliability_pct") = 50.0, py::arg("mdvar") = 12);
@@ -557,6 +584,11 @@ PYBIND11_MODULE(_native, m) {
         return itm_p2p_batch_impl(profiles, offsets, distances_km, tx_height_m, rx_height_m, freq_mhz, polarization,
                                   climate, eps, sgm, ens0, mdvar, confidence_pct, reliability_pct, threads);
       },
+      "Predict many point-to-point paths in one call, on several threads, with the GIL released.\n"
+      "profiles is one 1-D array of elevations (m) with the paths packed end to end; path i is\n"
+      "profiles[offsets[i]:offsets[i + 1]], so n paths need n + 1 integer offsets. distances_km has one length (km) per path.\n"
+      "Returns BatchResult(loss_db, warnings, mode, errors), one value per path. A bad path does not raise:\n"
+      "its loss_db is NaN and its code is in errors (0 means good). Errors in the shared arguments raise ValueError or TypeError.",
       py::arg("profiles"), py::arg("offsets"), py::arg("distances_km"), py::kw_only(),
       py::arg("tx_height_m"), py::arg("rx_height_m"), py::arg("freq_mhz"), py::arg("polarization"), py::arg("climate"),
       py::arg("eps") = 15.0, py::arg("sgm") = 0.005, py::arg("ens0") = 301.0, py::arg("mdvar") = 12,

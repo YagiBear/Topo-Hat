@@ -26,6 +26,8 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # Build and test settings are in [tool.cibuildwheel] in pyproject.toml.
       - name: Build and test wheels
@@ -44,6 +46,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v7
         with:
