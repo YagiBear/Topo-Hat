@@ -59,4 +59,6 @@ def test_ntia_failure_raises_a_named_error():
     assert isinstance(e, RuntimeError)
     assert (e.code, e.name) == (1021, "ERROR__SURFACE_REFRACTIVITY_SMALL")
     assert str(e) == f"ITM_P2P_CR failed: {e.name} (1021): {e.meaning}"
-    assert pickle.loads(pickle.dumps(e)).code == 1021
+    back = pickle.loads(pickle.dumps(e))
+    assert (back.code, back.name, back.meaning, back.warnings, str(back)) == (
+        e.code, e.name, e.meaning, e.warnings, str(e))

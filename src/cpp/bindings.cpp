@@ -2,7 +2,6 @@
 #include <cstddef>
 #include <limits>
 #include <exception>
-#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -17,6 +16,8 @@
 
 namespace py = pybind11;
 
+namespace {
+
 // Thrown by the glue when NTIA returns an error code; turned into itm_pybind.ItmError.
 struct ItmFailure {
   int code;
@@ -24,38 +25,23 @@ struct ItmFailure {
   std::string context;
 };
 
-namespace {
+using ProfileArray = py::array_t<double, py::array::c_style | py::array::forcecast>;
 
-std::once_flag g_numpy_once;
-py::object g_numpy_asarray;
-
-py::object numpy_asarray_float64(py::object obj) {
-  std::call_once(g_numpy_once, []() {
-    py::module_ np_mod = py::module_::import("numpy");
-    g_numpy_asarray = np_mod.attr("asarray");
-  });
-  return g_numpy_asarray(obj, py::dtype("float64"));
-}
-
-std::vector<double> build_pfl(py::object terrain_profile_m, double distance_km) {
+std::vector<double> build_pfl(const ProfileArray &terrain_profile_m, double distance_km) {
   if (!(std::isfinite(distance_km) && distance_km > 0.0)) {
     throw py::value_error("distance_km must be finite and > 0");
   }
 
-  py::object arr_any = numpy_asarray_float64(std::move(terrain_profile_m));
-  py::array_t<double> arr = arr_any.cast<py::array_t<double>>();
-
-  py::buffer_info buf = arr.request();
-  if (buf.ndim != 1) {
+  if (terrain_profile_m.ndim() != 1) {
     throw py::value_error("terrain_profile_m must be 1-D");
   }
 
-  const ssize_t N = buf.shape[0];
+  const py::ssize_t N = terrain_profile_m.shape(0);
   if (N < 2) {
     throw py::value_error("terrain_profile_m must have length >= 2");
   }
 
-  const ssize_t np = N - 1;
+  const py::ssize_t np = N - 1;
   const double dx = (distance_km * 1000.0) / static_cast<double>(np);
 
   // NTIA PFL layout: [0]=np, [1]=delta meters, [2 .. np+2] = np+1 elevation samples (size np+3).
@@ -63,11 +49,9 @@ std::vector<double> build_pfl(py::object terrain_profile_m, double distance_km) 
   pfl[0] = static_cast<double>(np);
   pfl[1] = dx;
 
-  const auto *base = static_cast<const char *>(buf.ptr);
-  const ssize_t stride = buf.strides[0];
-  for (ssize_t i = 0; i < N; ++i) {
-    const auto *slot = reinterpret_cast<const double *>(base + i * stride);
-    const double v = *slot;
+  const double *src = terrain_profile_m.data();
+  for (py::ssize_t i = 0; i < N; ++i) {
+    const double v = src[i];
     if (!std::isfinite(v)) {
       throw py::value_error("terrain_profile_m contains non-finite values");
     }
@@ -85,6 +69,14 @@ void validate_terminal_heights(double tx_h, double rx_h) {
   }
   if (!(std::isfinite(rx_h) && rx_h >= lo && rx_h <= hi)) {
     throw py::value_error("rx_height_m must be in [0.5, 3000] meters");
+  }
+}
+
+void validate_mdvar(int mdvar) {
+  const int mode = mdvar % 10;
+  const int tens = mdvar / 10;
+  if (mdvar < 0 || mdvar > 33 || mode > 3 || tens > 3) {
+    throw py::value_error("mdvar must be 0-3, 10-13, 20-23 or 30-33");
   }
 }
 
@@ -107,9 +99,7 @@ void validate_radio_common(double freq_mhz, int polarization, int climate, doubl
   if (!(std::isfinite(ens0) && ens0 >= 250.0 && ens0 <= 400.0)) {
     throw py::value_error("ens0 (N_0) must be in [250, 400]");
   }
-  if (mdvar < 0) {
-    throw py::value_error("mdvar must be non-negative");
-  }
+  validate_mdvar(mdvar);
 }
 
 void validate_tls_percentages(double time_pct, double location_pct, double situation_pct) {
@@ -140,14 +130,14 @@ void throw_if_bad_rc(int rc, long warnings, const char *ctx) {
   throw ItmFailure{rc, warnings, ctx};
 }
 
-double itm_p2p_loss_db_impl(py::object terrain_profile_m, double distance_km, double freq_mhz, double tx_height_m,
+double itm_p2p_loss_db_impl(ProfileArray terrain_profile_m, double distance_km, double freq_mhz, double tx_height_m,
                             double rx_height_m, int polarization, int climate, double eps, double sgm, double ens0,
                             int mdvar, double confidence, double reliability) {
   validate_terminal_heights(tx_height_m, rx_height_m);
   validate_radio_common(freq_mhz, polarization, climate, eps, sgm, ens0, mdvar);
   validate_cr_percentages(confidence, reliability);
 
-  std::vector<double> pfl = build_pfl(std::move(terrain_profile_m), distance_km);
+  std::vector<double> pfl = build_pfl(terrain_profile_m, distance_km);
 
   double A_db = 0.0;
   long warnings = 0;
@@ -163,14 +153,14 @@ double itm_p2p_loss_db_impl(py::object terrain_profile_m, double distance_km, do
   return A_db;
 }
 
-double itm_p2p_tls_loss_db_impl(py::object terrain_profile_m, double distance_km, double freq_mhz, double tx_height_m,
+double itm_p2p_tls_loss_db_impl(ProfileArray terrain_profile_m, double distance_km, double freq_mhz, double tx_height_m,
                                 double rx_height_m, int polarization, int climate, double eps, double sgm, double ens0,
                                 int mdvar, double time_pct, double location_pct, double situation_pct) {
   validate_terminal_heights(tx_height_m, rx_height_m);
   validate_radio_common(freq_mhz, polarization, climate, eps, sgm, ens0, mdvar);
   validate_tls_percentages(time_pct, location_pct, situation_pct);
 
-  std::vector<double> pfl = build_pfl(std::move(terrain_profile_m), distance_km);
+  std::vector<double> pfl = build_pfl(terrain_profile_m, distance_km);
 
   double A_db = 0.0;
   long warnings = 0;
@@ -262,7 +252,7 @@ PYBIND11_MODULE(_native, m) {
   m.doc() = "NTIA ITM C++ bindings";
 
   // The exception class lives in Python; look it up each time so no handle is kept.
-  py::register_exception_translator([](std::exception_ptr p) {
+  py::register_local_exception_translator([](std::exception_ptr p) {
     try {
       if (p) std::rethrow_exception(p);
     } catch (const ItmFailure &f) {
@@ -326,23 +316,23 @@ PYBIND11_MODULE(_native, m) {
 
   m.def(
       "itm_p2p_loss_db",
-      [](py::object terrain_profile_m, double distance_km, double freq_mhz, double tx_height_m, double rx_height_m,
-         int polarization, int climate, double eps, double sgm, double ens0, int confidence_pct, int reliability_pct,
+      [](ProfileArray terrain_profile_m, double distance_km, double freq_mhz, double tx_height_m, double rx_height_m,
+         int polarization, int climate, double eps, double sgm, double ens0, double confidence_pct, double reliability_pct,
          int mdvar) {
-        return itm_p2p_loss_db_impl(std::move(terrain_profile_m), distance_km, freq_mhz, tx_height_m, rx_height_m,
+        return itm_p2p_loss_db_impl(terrain_profile_m, distance_km, freq_mhz, tx_height_m, rx_height_m,
                                     polarization, climate, eps, sgm, ens0, mdvar,
-                                    static_cast<double>(confidence_pct), static_cast<double>(reliability_pct));
+                                    confidence_pct, reliability_pct);
       },
       py::kw_only(), py::arg("terrain_profile_m"), py::arg("distance_km"), py::arg("freq_mhz"), py::arg("tx_height_m"),
       py::arg("rx_height_m"), py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005,
-      py::arg("ens0") = 301.0, py::arg("confidence_pct") = 50, py::arg("reliability_pct") = 50, py::arg("mdvar") = 12);
+      py::arg("ens0") = 301.0, py::arg("confidence_pct") = 50.0, py::arg("reliability_pct") = 50.0, py::arg("mdvar") = 12);
 
   m.def(
       "itm_p2p_tls_loss_db",
-      [](py::object terrain_profile_m, double distance_km, double freq_mhz, double tx_height_m, double rx_height_m,
+      [](ProfileArray terrain_profile_m, double distance_km, double freq_mhz, double tx_height_m, double rx_height_m,
          int polarization, int climate, double eps, double sgm, double ens0, int mdvar, double time_pct,
          double location_pct, double situation_pct) {
-        return itm_p2p_tls_loss_db_impl(std::move(terrain_profile_m), distance_km, freq_mhz, tx_height_m, rx_height_m,
+        return itm_p2p_tls_loss_db_impl(terrain_profile_m, distance_km, freq_mhz, tx_height_m, rx_height_m,
                                         polarization, climate, eps, sgm, ens0, mdvar, time_pct, location_pct,
                                         situation_pct);
       },
@@ -355,15 +345,15 @@ PYBIND11_MODULE(_native, m) {
       "itm_area_loss_db",
       [](double distance_km, double delta_h_m, int tx_siting_criteria, int rx_siting_criteria, double freq_mhz,
          double tx_height_m, double rx_height_m, int polarization, int climate, double eps, double sgm, double ens0,
-         int mdvar, int confidence_pct, int reliability_pct) {
+         int mdvar, double confidence_pct, double reliability_pct) {
         return itm_area_loss_db_impl(distance_km, delta_h_m, tx_siting_criteria, rx_siting_criteria, freq_mhz,
                                      tx_height_m, rx_height_m, polarization, climate, eps, sgm, ens0, mdvar,
-                                     static_cast<double>(confidence_pct), static_cast<double>(reliability_pct));
+                                     confidence_pct, reliability_pct);
       },
       py::kw_only(), py::arg("distance_km"), py::arg("delta_h_m"), py::arg("tx_siting_criteria"),
       py::arg("rx_siting_criteria"), py::arg("freq_mhz"), py::arg("tx_height_m"), py::arg("rx_height_m"),
       py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005, py::arg("ens0") = 301.0,
-      py::arg("mdvar") = 12, py::arg("confidence_pct") = 50, py::arg("reliability_pct") = 50);
+      py::arg("mdvar") = 12, py::arg("confidence_pct") = 50.0, py::arg("reliability_pct") = 50.0);
 
   m.def(
       "itm_area_tls_loss_db",

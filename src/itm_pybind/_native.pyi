@@ -64,8 +64,8 @@ def itm_p2p_loss_db(
     eps: float = 15.0,
     sgm: float = 0.005,
     ens0: float = 301.0,
-    confidence_pct: int = 50,
-    reliability_pct: int = 50,
+    confidence_pct: float = 50.0,
+    reliability_pct: float = 50.0,
     mdvar: int = 12,
 ) -> float: ...
 
@@ -102,8 +102,8 @@ def itm_area_loss_db(
     sgm: float = 0.005,
     ens0: float = 301.0,
     mdvar: int = 12,
-    confidence_pct: int = 50,
-    reliability_pct: int = 50,
+    confidence_pct: float = 50.0,
+    reliability_pct: float = 50.0,
 ) -> float: ...
 
 def itm_area_tls_loss_db(
