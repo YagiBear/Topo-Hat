@@ -1,6 +1,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <exception>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -11,9 +12,17 @@
 #include <pybind11/pybind11.h>
 
 #include "Errors.h"
+#include "codes.h"
 #include "itm.h"
 
 namespace py = pybind11;
+
+// Thrown by the glue when NTIA returns an error code; turned into itm_pybind.ItmError.
+struct ItmFailure {
+  int code;
+  long warnings;
+  std::string context;
+};
 
 namespace {
 
@@ -126,12 +135,9 @@ void validate_cr_percentages(double confidence_pct, double reliability_pct) {
 
 void throw_if_bad_rc(int rc, long warnings, const char *ctx) {
   if (rc == SUCCESS || rc == SUCCESS_WITH_WARNINGS) {
-    (void)warnings;
     return;
   }
-  std::ostringstream oss;
-  oss << ctx << " failed: rc=" << rc << " warnings=" << warnings;
-  throw std::runtime_error(oss.str());
+  throw ItmFailure{rc, warnings, ctx};
 }
 
 double itm_p2p_loss_db_impl(py::object terrain_profile_m, double distance_km, double freq_mhz, double tx_height_m,
@@ -254,6 +260,69 @@ double itm_area_tls_loss_db_impl(double distance_km, double delta_h_m, int tx_si
 
 PYBIND11_MODULE(_native, m) {
   m.doc() = "NTIA ITM C++ bindings";
+
+  // The exception class lives in Python; look it up each time so no handle is kept.
+  py::register_exception_translator([](std::exception_ptr p) {
+    try {
+      if (p) std::rethrow_exception(p);
+    } catch (const ItmFailure &f) {
+      const topohat::CodeInfo *info = topohat::find_error(f.code);
+      const std::string name = info ? info->name : "ERROR__UNKNOWN_" + std::to_string(f.code);
+      const std::string meaning = info ? info->meaning : "Unrecognised error code";
+      py::object cls = py::module_::import("itm_pybind._types").attr("ItmError");
+      py::object exc = cls(f.code, name, meaning, f.context, static_cast<long long>(f.warnings));
+      PyErr_SetObject(cls.ptr(), exc.ptr());
+    }
+  });
+
+  for (const topohat::CodeInfo &c : topohat::kErrors) m.attr(c.name) = c.code;
+  for (const topohat::CodeInfo &c : topohat::kWarnings) m.attr(c.name) = c.code;
+  m.attr("MODE__NOT_SET") = topohat::kModeNotSet;
+  m.attr("MODE__LINE_OF_SIGHT") = topohat::kModeLineOfSight;
+  m.attr("MODE__DIFFRACTION") = topohat::kModeDiffraction;
+  m.attr("MODE__TROPOSCATTER") = topohat::kModeTroposcatter;
+
+  m.def("error_name", [](int code) -> std::string {
+    if (code == 0) return "SUCCESS";
+    const topohat::CodeInfo *info = topohat::find_error(code);
+    if (!info) throw py::value_error("unknown error code " + std::to_string(code));
+    return info->name;
+  }, py::arg("code"));
+
+  m.def("error_meaning", [](int code) -> std::string {
+    if (code == 0) return "Successful execution";
+    const topohat::CodeInfo *info = topohat::find_error(code);
+    if (!info) throw py::value_error("unknown error code " + std::to_string(code));
+    return info->meaning;
+  }, py::arg("code"));
+
+  m.def("warning_names", [](long long mask) {
+    std::vector<std::string> names;
+    for (int bit = 0; bit < 63; ++bit) {
+      const long long v = 1LL << bit;
+      if (!(mask & v)) continue;
+      const topohat::CodeInfo *hit = nullptr;
+      for (const topohat::CodeInfo &c : topohat::kWarnings) {
+        if (c.code == v) hit = &c;
+      }
+      if (hit) {
+        names.emplace_back(hit->name);
+      } else {
+        std::ostringstream oss;
+        oss << "WARN__UNKNOWN_0x" << std::hex << v;
+        names.emplace_back(oss.str());
+      }
+    }
+    py::tuple t(names.size());
+    for (std::size_t i = 0; i < names.size(); ++i) t[i] = py::str(names[i]);
+    return t;
+  }, py::arg("mask"));
+
+  m.def("mode_name", [](int mode) -> std::string {
+    const char *n = topohat::find_mode_name(mode);
+    if (!n) throw py::value_error("unknown mode " + std::to_string(mode));
+    return n;
+  }, py::arg("mode"));
 
   m.def(
       "itm_p2p_loss_db",
