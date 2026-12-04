@@ -1,8 +1,13 @@
 #include "core.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <exception>
+#include <functional>
 #include <limits>
+#include <mutex>
+#include <new>
 #include <thread>
 
 #include "Errors.h"
@@ -75,27 +80,100 @@ int resolve_threads(int requested) {
   return std::min(requested, 64);
 }
 
-void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int /*threads*/, const BatchOutput &out) {
-  std::vector<double> scratch;
-  for (std::int64_t i = 0; i < in.n; ++i) {
-    const std::int64_t start = in.offsets[i];
-    const std::int64_t len = in.offsets[i + 1] - start;
-    const double *elev = len > 0 ? in.profiles + start : nullptr;
-    const double tx = in.tx_heights ? in.tx_heights[i] : in.tx_height_scalar;
-    const double rx = in.rx_heights ? in.rx_heights[i] : in.rx_height_scalar;
-    const PathResult r = p2p_cr_path(elev, static_cast<std::ptrdiff_t>(len), in.distances_km[i], tx, rx, rp, scratch);
-    if (r.error != 0) {
-      out.loss_db[i] = std::numeric_limits<double>::quiet_NaN();
-      out.warnings[i] = 0;
-      out.mode[i] = 0;
-      out.errors[i] = r.error;
-    } else {
-      out.loss_db[i] = r.loss_db;
-      out.warnings[i] = r.warnings;
-      out.mode[i] = r.mode;
-      out.errors[i] = 0;
+namespace {
+
+// Paths handed to a worker at a time. One path costs a few microseconds, so a chunk is long enough to
+// make the shared counter cheap and short enough to balance paths of very different length.
+constexpr std::int64_t kChunkPaths = 32;
+
+void run_path(const BatchInput &in, const RadioParams &rp, const BatchOutput &out, std::int64_t i,
+              std::vector<double> &scratch) {
+  const std::int64_t start = in.offsets[i];
+  const std::int64_t len = in.offsets[i + 1] - start;
+  const double *elev = len > 0 ? in.profiles + start : nullptr;
+  const double tx = in.tx_heights ? in.tx_heights[i] : in.tx_height_scalar;
+  const double rx = in.rx_heights ? in.rx_heights[i] : in.rx_height_scalar;
+  const PathResult r = p2p_cr_path(elev, static_cast<std::ptrdiff_t>(len), in.distances_km[i], tx, rx, rp, scratch);
+  if (r.error != 0) {
+    out.loss_db[i] = std::numeric_limits<double>::quiet_NaN();
+    out.warnings[i] = 0;
+    out.mode[i] = 0;
+    out.errors[i] = r.error;
+  } else {
+    out.loss_db[i] = r.loss_db;
+    out.warnings[i] = r.warnings;
+    out.mode[i] = r.mode;
+    out.errors[i] = 0;
+  }
+}
+
+// State shared by the workers of one call. Lives on the calling thread's stack and outlives every worker.
+struct Shared {
+  std::atomic<std::int64_t> next_chunk{0};
+  std::atomic<bool> failed{false};
+  std::mutex error_mutex;
+  std::exception_ptr first_error;
+};
+
+// Takes chunks until none are left. Never throws: the first exception is kept for the calling thread.
+void worker(const BatchInput &in, const RadioParams &rp, const BatchOutput &out, std::int64_t chunks,
+            Shared &sh) noexcept {
+  try {
+    std::vector<double> scratch;
+    while (!sh.failed.load(std::memory_order_relaxed)) {
+      const std::int64_t c = sh.next_chunk.fetch_add(1, std::memory_order_relaxed);
+      if (c >= chunks) break;
+      const std::int64_t end = std::min(in.n, (c + 1) * kChunkPaths);
+      for (std::int64_t i = c * kChunkPaths; i < end; ++i) run_path(in, rp, out, i, scratch);
+    }
+  } catch (...) {
+    sh.failed.store(true, std::memory_order_relaxed);
+    try {
+      std::lock_guard<std::mutex> lock(sh.error_mutex);
+      if (!sh.first_error) sh.first_error = std::current_exception();
+    } catch (...) {
+      // Locking failed: the flag is set, so the calling thread still reports a failure below.
     }
   }
+}
+
+// Joins every started thread when it goes out of scope, on every exit path.
+struct Joiner {
+  std::vector<std::thread> threads;
+  ~Joiner() {
+    for (std::thread &t : threads) {
+      try {
+        if (t.joinable()) t.join();
+      } catch (...) {
+      }
+    }
+  }
+};
+
+} // namespace
+
+void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int threads, const BatchOutput &out) {
+  if (in.n <= 0) return;
+  const std::int64_t chunks = (in.n + kChunkPaths - 1) / kChunkPaths;
+  const std::int64_t want = std::min<std::int64_t>(std::max(threads, 1), chunks);
+
+  Shared sh;
+  {
+    Joiner joiner;
+    if (want > 1) {
+      try {
+        joiner.threads.reserve(static_cast<std::size_t>(want - 1));
+        for (std::int64_t t = 1; t < want; ++t) {
+          joiner.threads.emplace_back(worker, std::cref(in), std::cref(rp), std::cref(out), chunks, std::ref(sh));
+        }
+      } catch (...) {
+        // A thread could not be started: carry on with the threads that did start and this one.
+      }
+    }
+    worker(in, rp, out, chunks, sh);
+  } // every started thread is joined here
+  if (sh.first_error) std::rethrow_exception(sh.first_error);
+  if (sh.failed.load()) throw std::bad_alloc();
 }
 
 } // namespace topohat
