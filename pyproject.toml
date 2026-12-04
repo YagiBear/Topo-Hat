@@ -42,3 +42,9 @@ sdist.exclude = ["third_party/itm/dotnet/**", "docs/**", ".github/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.cibuildwheel]
+build = "cp311-* cp312-* cp313-*"
+skip = "*-musllinux_*"
+test-requires = ["pytest"]
+test-command = "pytest {project}/tests -q"

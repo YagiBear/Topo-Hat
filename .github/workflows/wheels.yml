@@ -1,35 +1,65 @@
-# Builds manylinux x86_64 wheels; tests use CSV fixtures from vendored third_party/itm/.
+# Builds and tests manylinux wheels (x86_64 and aarch64) and an sdist.
+# Runs on pull requests and pushes to main, and is called by release.yml.
 name: wheels
 
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
-  release:
-    types: [published]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wheels-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  build_wheels:
+  wheels:
+    name: wheels (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each runner builds its own architecture natively; no emulation.
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7
+
+      # Build and test settings are in [tool.cibuildwheel] in pyproject.toml.
+      - name: Build and test wheels
+        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        with:
+          output-dir: wheelhouse
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: sdist
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
-      - name: Install cibuildwheel
-        run: python -m pip install cibuildwheel==2.21.2
+      - name: Build the sdist
+        run: pipx run build --sdist --outdir dist
 
-      # Submodule CSVs for NTIA TLS fixture tests.
-      - name: Build wheels
-        run: python -m cibuildwheel --output-dir wheelhouse
-        env:
-          CIBW_BUILD: cp311-manylinux_x86_64 cp312-manylinux_x86_64
-          CIBW_TEST_REQUIRES: pytest numpy
-          CIBW_TEST_COMMAND: pytest {project}/tests -q
+      - name: Install the sdist and run the tests against it
+        run: |
+          python -m venv "$RUNNER_TEMP/sdist-venv"
+          "$RUNNER_TEMP/sdist-venv/bin/python" -m pip install pytest dist/*.tar.gz
+          "$RUNNER_TEMP/sdist-venv/bin/python" -m pytest tests -q
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: wheels
-          path: wheelhouse/*.whl
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
