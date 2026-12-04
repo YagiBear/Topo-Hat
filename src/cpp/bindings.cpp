@@ -291,12 +291,12 @@ struct HeightArg {
   double scalar = 0.0;
 };
 
-// Text, bytes, None, other objects and complex numbers are not numbers, even where numpy could convert them.
+// Text, bytes, None, other objects, complex numbers, dates, time spans and void records are not numbers, even where numpy could convert them.
 void reject_non_numeric(const py::object &obj, const char *name) {
   py::array raw = py::array::ensure(obj);
   if (raw) {
     const char k = raw.dtype().kind();
-    if (k == 'U' || k == 'S' || k == 'O' || k == 'c') {
+    if (k == 'U' || k == 'S' || k == 'O' || k == 'c' || k == 'm' || k == 'M' || k == 'V') {
       throw py::type_error(std::string(name) + " must be a number or an array of numbers");
     }
   }

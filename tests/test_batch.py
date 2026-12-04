@@ -187,3 +187,26 @@ def test_numeric_height_forms_still_work_and_agree():
     ]
     for other in runs[1:]:
         assert all(np.array_equal(a, b, equal_nan=True) for a, b in zip(other, runs[0]))
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"distances_km": np.array([5, 5, 5], dtype="m8[s]")},
+        {"tx_height_m": np.array([30, 30, 30], dtype="M8[s]")},
+    ],
+)
+def test_dates_and_time_spans_are_type_errors(over):
+    flat_arr, offsets = pack([flat()] * 3)
+    args = {"distances_km": np.full(3, 5.0), **BASE, **over}
+    kms = args.pop("distances_km")
+    with pytest.raises(TypeError):
+        itm_p2p_batch(flat_arr, offsets, kms, **args, threads=1)
+
+
+def test_bool_height_is_accepted_as_one():
+    flat_arr, offsets = pack([flat()] * 3)
+    kms = np.full(3, 5.0)
+    a = itm_p2p_batch(flat_arr, offsets, kms, **{**BASE, "tx_height_m": True}, threads=1)
+    b = itm_p2p_batch(flat_arr, offsets, kms, **{**BASE, "tx_height_m": 1.0}, threads=1)
+    assert np.array_equal(a.loss_db, b.loss_db)

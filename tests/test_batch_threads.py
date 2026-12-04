@@ -91,7 +91,7 @@ print("ok" if os.waitstatus_to_exitcode(status) == 0 else "child failed")
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
 def test_batch_works_in_a_forked_child_and_exits_cleanly():
     r = subprocess.run(
-        [sys.executable, "-W", "ignore::DeprecationWarning", "-c", FORK_SCRIPT],
+        [sys.executable, "-c", FORK_SCRIPT],
         capture_output=True,
         text=True,
         timeout=180,

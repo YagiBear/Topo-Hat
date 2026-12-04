@@ -55,6 +55,9 @@ struct BatchOutput {
 // 0 -> min(8, max(1, hardware_concurrency())); N >= 1 -> min(N, 64).
 int resolve_threads(int requested);
 
+// threads is an already-resolved count (pass the result of resolve_threads); 1 or less runs on the calling thread
+// only. Every thread this starts is joined before it returns. An exception from a worker is rethrown on the
+// calling thread.
 // Path i is profiles[offsets[i] .. offsets[i+1]) at distances_km[i]. Every path gets a result: a failed path
 // has loss NaN, warnings 0, mode 0 and its code in errors. The caller has validated offsets. Does not touch Python.
 void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int threads, const BatchOutput &out);

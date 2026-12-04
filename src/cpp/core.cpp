@@ -7,7 +7,7 @@
 #include <functional>
 #include <limits>
 #include <mutex>
-#include <new>
+#include <stdexcept>
 #include <thread>
 
 #include "Errors.h"
@@ -173,7 +173,7 @@ void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int threads, cons
     worker(in, rp, out, chunks, sh);
   } // every started thread is joined here
   if (sh.first_error) std::rethrow_exception(sh.first_error);
-  if (sh.failed.load()) throw std::bad_alloc();
+  if (sh.failed.load()) throw std::runtime_error("batch worker failed");
 }
 
 } // namespace topohat
