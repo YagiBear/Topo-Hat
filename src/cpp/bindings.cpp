@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <limits>
 #include <exception>
+#include <iomanip>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -12,6 +13,7 @@
 
 #include "Errors.h"
 #include "codes.h"
+#include "core.h"
 #include "itm.h"
 
 namespace py = pybind11;
@@ -246,6 +248,65 @@ double itm_area_tls_loss_db_impl(double distance_km, double delta_h_m, int tx_si
   return A_db;
 }
 
+topohat::PathResult itm_p2p_ex_impl(ProfileArray terrain_profile_m, double distance_km, double freq_mhz,
+                                    double tx_height_m, double rx_height_m, int polarization, int climate, double eps,
+                                    double sgm, double ens0, int mdvar, double confidence, double reliability) {
+  validate_terminal_heights(tx_height_m, rx_height_m);
+  validate_radio_common(freq_mhz, polarization, climate, eps, sgm, ens0, mdvar);
+  validate_cr_percentages(confidence, reliability);
+
+  if (!(std::isfinite(distance_km) && distance_km > 0.0)) {
+    throw py::value_error("distance_km must be finite and > 0");
+  }
+  if (terrain_profile_m.ndim() != 1) {
+    throw py::value_error("terrain_profile_m must be 1-D");
+  }
+  const py::ssize_t N = terrain_profile_m.shape(0);
+  if (N < 2) {
+    throw py::value_error("terrain_profile_m must have length >= 2");
+  }
+  const double *src = terrain_profile_m.data();
+  for (py::ssize_t i = 0; i < N; ++i) {
+    if (!std::isfinite(src[i])) {
+      throw py::value_error("terrain_profile_m contains non-finite values");
+    }
+  }
+
+  const topohat::RadioParams rp{freq_mhz, polarization, climate, eps, sgm, ens0, mdvar, confidence, reliability};
+  std::vector<double> scratch;
+  topohat::PathResult res;
+  {
+    py::gil_scoped_release release;
+    res = topohat::p2p_cr_path(src, static_cast<std::ptrdiff_t>(N), distance_km, tx_height_m, rx_height_m, rp, scratch);
+  }
+  if (res.error != 0) {
+    throw ItmFailure{res.error, static_cast<long>(res.warnings), "ITM_P2P_CR_Ex"};
+  }
+  return res;
+}
+
+py::tuple warning_names_tuple(long long mask) {
+  std::vector<std::string> names;
+  for (int bit = 0; bit < 63; ++bit) {
+    const long long v = 1LL << bit;
+    if (!(mask & v)) continue;
+    const topohat::CodeInfo *hit = nullptr;
+    for (const topohat::CodeInfo &c : topohat::kWarnings) {
+      if (c.code == v) hit = &c;
+    }
+    if (hit) {
+      names.emplace_back(hit->name);
+    } else {
+      std::ostringstream oss;
+      oss << "WARN__UNKNOWN_0x" << std::hex << v;
+      names.emplace_back(oss.str());
+    }
+  }
+  py::tuple t(names.size());
+  for (std::size_t i = 0; i < names.size(); ++i) t[i] = py::str(names[i]);
+  return t;
+}
+
 } // namespace
 
 PYBIND11_MODULE(_native, m) {
@@ -286,27 +347,7 @@ PYBIND11_MODULE(_native, m) {
     return info->meaning;
   }, py::arg("code"));
 
-  m.def("warning_names", [](long long mask) {
-    std::vector<std::string> names;
-    for (int bit = 0; bit < 63; ++bit) {
-      const long long v = 1LL << bit;
-      if (!(mask & v)) continue;
-      const topohat::CodeInfo *hit = nullptr;
-      for (const topohat::CodeInfo &c : topohat::kWarnings) {
-        if (c.code == v) hit = &c;
-      }
-      if (hit) {
-        names.emplace_back(hit->name);
-      } else {
-        std::ostringstream oss;
-        oss << "WARN__UNKNOWN_0x" << std::hex << v;
-        names.emplace_back(oss.str());
-      }
-    }
-    py::tuple t(names.size());
-    for (std::size_t i = 0; i < names.size(); ++i) t[i] = py::str(names[i]);
-    return t;
-  }, py::arg("mask"));
+  m.def("warning_names", [](long long mask) { return warning_names_tuple(mask); }, py::arg("mask"));
 
   m.def("mode_name", [](int mode) -> std::string {
     const char *n = topohat::find_mode_name(mode);
@@ -368,4 +409,42 @@ PYBIND11_MODULE(_native, m) {
       py::arg("rx_siting_criteria"), py::arg("freq_mhz"), py::arg("tx_height_m"), py::arg("rx_height_m"),
       py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005, py::arg("ens0") = 301.0,
       py::arg("mdvar") = 12, py::arg("time_pct"), py::arg("location_pct"), py::arg("situation_pct"));
+
+  py::class_<topohat::PathResult>(m, "P2PResult")
+      .def_property_readonly("loss_db", [](const topohat::PathResult &r) { return r.loss_db; })
+      .def_property_readonly("warnings", [](const topohat::PathResult &r) { return static_cast<unsigned int>(r.warnings); })
+      .def_property_readonly("warning_names",
+                             [](const topohat::PathResult &r) { return warning_names_tuple(r.warnings); })
+      .def_property_readonly("mode", [](const topohat::PathResult &r) { return static_cast<int>(r.mode); })
+      .def_property_readonly("d_hzn_tx_m", [](const topohat::PathResult &r) { return r.d_hzn_tx_m; })
+      .def_property_readonly("d_hzn_rx_m", [](const topohat::PathResult &r) { return r.d_hzn_rx_m; })
+      .def_property_readonly("theta_hzn_tx", [](const topohat::PathResult &r) { return r.theta_hzn_tx; })
+      .def_property_readonly("theta_hzn_rx", [](const topohat::PathResult &r) { return r.theta_hzn_rx; })
+      .def_property_readonly("delta_h_m", [](const topohat::PathResult &r) { return r.delta_h_m; })
+      .def_property_readonly("free_space_loss_db", [](const topohat::PathResult &r) { return r.free_space_loss_db; })
+      .def("__repr__", [](const topohat::PathResult &r) {
+        const char *mode = topohat::find_mode_name(r.mode);
+        std::ostringstream oss;
+        oss << "P2PResult(loss_db=" << std::fixed << std::setprecision(3) << r.loss_db << ", warning_names=(";
+        py::tuple names = warning_names_tuple(r.warnings);
+        for (std::size_t i = 0; i < names.size(); ++i) {
+          if (i) oss << ", ";
+          oss << py::str(names[i]).cast<std::string>();
+        }
+        if (names.size() == 1) oss << ",";
+        oss << "), mode=" << (mode ? mode : "unknown") << ")";
+        return oss.str();
+      });
+
+  m.def(
+      "itm_p2p_ex",
+      [](ProfileArray terrain_profile_m, double distance_km, double freq_mhz, double tx_height_m, double rx_height_m,
+         int polarization, int climate, double eps, double sgm, double ens0, double confidence_pct, double reliability_pct,
+         int mdvar) {
+        return itm_p2p_ex_impl(terrain_profile_m, distance_km, freq_mhz, tx_height_m, rx_height_m, polarization, climate,
+                               eps, sgm, ens0, mdvar, confidence_pct, reliability_pct);
+      },
+      py::kw_only(), py::arg("terrain_profile_m"), py::arg("distance_km"), py::arg("freq_mhz"), py::arg("tx_height_m"),
+      py::arg("rx_height_m"), py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005,
+      py::arg("ens0") = 301.0, py::arg("confidence_pct") = 50.0, py::arg("reliability_pct") = 50.0, py::arg("mdvar") = 12);
 }

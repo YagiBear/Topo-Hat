@@ -47,6 +47,28 @@ MODE__LINE_OF_SIGHT: int
 MODE__DIFFRACTION: int
 MODE__TROPOSCATTER: int
 
+class P2PResult:
+    @property
+    def loss_db(self) -> float: ...
+    @property
+    def warnings(self) -> int: ...
+    @property
+    def warning_names(self) -> tuple[str, ...]: ...
+    @property
+    def mode(self) -> int: ...
+    @property
+    def d_hzn_tx_m(self) -> float: ...
+    @property
+    def d_hzn_rx_m(self) -> float: ...
+    @property
+    def theta_hzn_tx(self) -> float: ...
+    @property
+    def theta_hzn_rx(self) -> float: ...
+    @property
+    def delta_h_m(self) -> float: ...
+    @property
+    def free_space_loss_db(self) -> float: ...
+
 def error_name(code: int) -> str: ...
 def error_meaning(code: int) -> str: ...
 def warning_names(mask: int) -> tuple[str, ...]: ...
@@ -125,3 +147,20 @@ def itm_area_tls_loss_db(
     location_pct: float,
     situation_pct: float,
 ) -> float: ...
+
+def itm_p2p_ex(
+    *,
+    terrain_profile_m: Any,
+    distance_km: float,
+    freq_mhz: float,
+    tx_height_m: float,
+    rx_height_m: float,
+    polarization: int,
+    climate: int,
+    eps: float = 15.0,
+    sgm: float = 0.005,
+    ens0: float = 301.0,
+    confidence_pct: float = 50.0,
+    reliability_pct: float = 50.0,
+    mdvar: int = 12,
+) -> P2PResult: ...

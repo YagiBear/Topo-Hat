@@ -11,7 +11,7 @@ add_library(itm_ntia STATIC ${ITM_SOURCES})
 set_target_properties(itm_ntia PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(itm_ntia PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/itm/include")
 
-pybind11_add_module(_native MODULE src/cpp/bindings.cpp)
+pybind11_add_module(_native MODULE src/cpp/bindings.cpp src/cpp/core.cpp)
 target_link_libraries(_native PRIVATE itm_ntia)
 
 if(MSVC)
