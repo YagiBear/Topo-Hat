@@ -1,7 +1,8 @@
 """Deterministic input cases for the recorded 0.1.0 results.
 
-Every input comes from index arithmetic and closed-form profiles, so the
-cases are identical on every run and on every CPU architecture.
+Every input comes from index arithmetic and closed-form profiles with no
+random generator, so the cases are rebuilt the same way on every run. Last-bit
+differences between CPU architectures are absorbed by the test tolerance.
 """
 
 import math
@@ -38,45 +39,51 @@ def make_profile(kind: str, n: int, base: float, amp: float) -> np.ndarray:
     return np.asarray(out, dtype=np.float64)
 
 
-def _pick(seq, i, mult):
-    return seq[(i * mult) % len(seq)]
+def _pick(seq, j, mult, shift):
+    """Index arithmetic: any len(seq) consecutive j cover every item once.
+
+    mult must be coprime to len(seq); the block term (j // len) shifts the
+    pattern so that lists of equal length do not move in lockstep.
+    """
+    n = len(seq)
+    return seq[(j * mult + (j // n) * shift) % n]
 
 
-def _p2p_common(i):
-    kind = _pick(KINDS, i, 1)
-    n = _pick(SAMPLES, i, 7)
-    base = _pick([0.0, 100.0, 450.0, 1200.0], i, 3)
-    amp = _pick([5.0, 30.0, 120.0, 400.0], i, 5)
+def _p2p_common(j):
+    kind = _pick(KINDS, j, 2, 1)
+    n = _pick(SAMPLES, j, 1, 2)
+    base = _pick([0.0, 100.0, 450.0, 1200.0], j, 3, 1)
+    amp = _pick([5.0, 30.0, 120.0, 400.0], j, 1, 1)
     return {
         "terrain_profile_m": make_profile(kind, n, base, amp),
-        "distance_km": _pick(DISTS_KM, i, 3),
-        "freq_mhz": _pick(FREQS, i, 5),
-        "tx_height_m": _pick(HEIGHTS, i, 7),
-        "rx_height_m": _pick(HEIGHTS, i, 4),
-        "polarization": i % 2,
-        "climate": 1 + (i * 3) % 7,
-        "eps": _pick(EPS, i, 1),
-        "sgm": _pick(SGM, i, 3),
-        "ens0": _pick(ENS0, i, 1),
-        "mdvar": _pick(MDVARS, i, 5),
+        "distance_km": _pick(DISTS_KM, j, 3, 1),
+        "freq_mhz": _pick(FREQS, j, 2, 4),
+        "tx_height_m": _pick(HEIGHTS, j, 4, 3),
+        "rx_height_m": _pick(HEIGHTS, j, 5, 7),
+        "polarization": (j + j // 2) % 2,
+        "climate": 1 + (j * 3 + (j // 7) * 2) % 7,
+        "eps": _pick(EPS, j, 1, 1),
+        "sgm": _pick(SGM, j, 3, 1),
+        "ens0": _pick(ENS0, j, 1, 3),
+        "mdvar": _pick(MDVARS, j, 5, 3),
     }
 
 
-def _area_common(i):
+def _area_common(j):
     return {
-        "distance_km": _pick(DISTS_KM, i, 3),
-        "delta_h_m": _pick([0.0, 10.0, 30.0, 90.0, 200.0, 500.0], i, 5),
-        "tx_siting_criteria": i % 3,
-        "rx_siting_criteria": (i // 3) % 3,
-        "freq_mhz": _pick(FREQS, i, 5),
-        "tx_height_m": _pick(HEIGHTS, i, 7),
-        "rx_height_m": _pick(HEIGHTS, i, 4),
-        "polarization": i % 2,
-        "climate": 1 + (i * 3) % 7,
-        "eps": _pick(EPS, i, 1),
-        "sgm": _pick(SGM, i, 3),
-        "ens0": _pick(ENS0, i, 1),
-        "mdvar": _pick(MDVARS, i, 5),
+        "distance_km": _pick(DISTS_KM, j, 3, 1),
+        "delta_h_m": _pick([0.0, 10.0, 30.0, 90.0, 200.0, 500.0], j, 5, 1),
+        "tx_siting_criteria": (j + j // 3) % 3,
+        "rx_siting_criteria": (2 * j + j // 3 + j // 9) % 3,
+        "freq_mhz": _pick(FREQS, j, 2, 4),
+        "tx_height_m": _pick(HEIGHTS, j, 4, 3),
+        "rx_height_m": _pick(HEIGHTS, j, 5, 7),
+        "polarization": (j + j // 2) % 2,
+        "climate": 1 + (j * 3 + (j // 7) * 2) % 7,
+        "eps": _pick(EPS, j, 1, 1),
+        "sgm": _pick(SGM, j, 3, 1),
+        "ens0": _pick(ENS0, j, 1, 3),
+        "mdvar": _pick(MDVARS, j, 5, 3),
     }
 
 
@@ -84,24 +91,24 @@ def golden_cases() -> list[dict]:
     cases = []
     for i in range(240):
         kw = _p2p_common(i)
-        kw["confidence_pct"] = _pick(PCTS, i, 1)
-        kw["reliability_pct"] = _pick(PCTS, i, 3)
+        kw["confidence_pct"] = _pick(PCTS, i, 1, 0)
+        kw["reliability_pct"] = _pick(PCTS, i, 3, 0)
         cases.append({"id": f"p2p-{i:03d}", "function": "itm_p2p_loss_db", "kwargs": kw})
     for i in range(60):
-        kw = _p2p_common(i * 4 + 1)
-        kw["time_pct"] = float(_pick(PCTS, i, 1))
-        kw["location_pct"] = float(_pick(PCTS, i, 2))
-        kw["situation_pct"] = float(_pick(PCTS, i, 3))
+        kw = _p2p_common(i + 17)
+        kw["time_pct"] = float(_pick(PCTS, i, 1, 0))
+        kw["location_pct"] = float(_pick(PCTS, i, 2, 0))
+        kw["situation_pct"] = float(_pick(PCTS, i, 3, 0))
         cases.append({"id": f"p2ptls-{i:03d}", "function": "itm_p2p_tls_loss_db", "kwargs": kw})
     for i in range(60):
         kw = _area_common(i)
-        kw["confidence_pct"] = _pick(PCTS, i, 1)
-        kw["reliability_pct"] = _pick(PCTS, i, 3)
+        kw["confidence_pct"] = _pick(PCTS, i, 1, 0)
+        kw["reliability_pct"] = _pick(PCTS, i, 3, 0)
         cases.append({"id": f"area-{i:03d}", "function": "itm_area_loss_db", "kwargs": kw})
     for i in range(40):
-        kw = _area_common(i * 3 + 2)
-        kw["time_pct"] = float(_pick(PCTS, i, 1))
-        kw["location_pct"] = float(_pick(PCTS, i, 2))
-        kw["situation_pct"] = float(_pick(PCTS, i, 3))
+        kw = _area_common(i + 5)
+        kw["time_pct"] = float(_pick(PCTS, i, 1, 0))
+        kw["location_pct"] = float(_pick(PCTS, i, 2, 0))
+        kw["situation_pct"] = float(_pick(PCTS, i, 3, 0))
         cases.append({"id": f"areatls-{i:03d}", "function": "itm_area_tls_loss_db", "kwargs": kw})
     return cases
