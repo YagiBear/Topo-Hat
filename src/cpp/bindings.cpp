@@ -282,6 +282,95 @@ topohat::PathResult itm_p2p_ex_impl(ProfileArray terrain_profile_m, double dista
   return res;
 }
 
+using HeightArray = py::array_t<double, py::array::c_style | py::array::forcecast>;
+
+// A height argument: 0-D is one value for every path (checked here), 1-D of length n is one per path.
+struct HeightArg {
+  HeightArray arr;
+  bool per_path = false;
+  double scalar = 0.0;
+};
+
+HeightArg parse_height(const py::object &obj, py::ssize_t n, const char *name) {
+  HeightArray a = HeightArray::ensure(obj);
+  if (!a) throw py::type_error(std::string(name) + " must be a number or an array of numbers");
+  HeightArg h;
+  if (a.ndim() == 0) {
+    h.scalar = *a.data();
+    if (!(std::isfinite(h.scalar) && h.scalar >= 0.5 && h.scalar <= 3000.0)) {
+      throw py::value_error(std::string(name) + " must be in [0.5, 3000] meters");
+    }
+  } else if (a.ndim() == 1 && a.shape(0) == n) {
+    h.per_path = true;
+  } else {
+    throw py::value_error(std::string(name) + " must be a single number or a 1-D array with one value per path");
+  }
+  h.arr = a;
+  return h;
+}
+
+py::object itm_p2p_batch_impl(ProfileArray profiles, const py::object &offsets_obj, ProfileArray distances_km,
+                              const py::object &tx_obj, const py::object &rx_obj, double freq_mhz, int polarization,
+                              int climate, double eps, double sgm, double ens0, int mdvar, double confidence,
+                              double reliability, int threads) {
+  if (profiles.ndim() != 1) throw py::value_error("profiles must be 1-D");
+
+  py::array off = py::array::ensure(offsets_obj);
+  if (!off) throw py::value_error("offsets must be an array of integers");
+  const char kind = off.dtype().kind();
+  if (kind != 'i' && kind != 'u') throw py::value_error("offsets must have an integer dtype");
+  if (off.ndim() != 1) throw py::value_error("offsets must be 1-D");
+  if (off.shape(0) < 1) throw py::value_error("offsets must have at least one value");
+  py::array_t<std::int64_t, py::array::c_style | py::array::forcecast> offsets =
+      py::array_t<std::int64_t, py::array::c_style | py::array::forcecast>::ensure(off);
+  if (!offsets) throw py::value_error("offsets must be an array of integers");
+
+  const py::ssize_t count = offsets.shape(0);
+  const py::ssize_t n = count - 1;
+  const std::int64_t *op = offsets.data();
+  const py::ssize_t total = profiles.shape(0);
+  if (op[0] < 0) throw py::value_error("offsets must not be negative");
+  for (py::ssize_t i = 1; i < count; ++i) {
+    if (op[i] < op[i - 1]) throw py::value_error("offsets must not decrease");
+  }
+  if (op[count - 1] > static_cast<std::int64_t>(total)) throw py::value_error("offsets run past the end of profiles");
+
+  if (distances_km.ndim() != 1 || distances_km.shape(0) != n) {
+    throw py::value_error("distances_km must be 1-D with one value per path");
+  }
+  HeightArg tx = parse_height(tx_obj, n, "tx_height_m");
+  HeightArg rx = parse_height(rx_obj, n, "rx_height_m");
+  validate_radio_common(freq_mhz, polarization, climate, eps, sgm, ens0, mdvar);
+  validate_cr_percentages(confidence, reliability);
+  if (threads < 0) throw py::value_error("threads must be >= 0");
+  const int nthreads = topohat::resolve_threads(threads);
+
+  py::array_t<double> loss_db(n);
+  py::array_t<std::uint32_t> warnings(n);
+  py::array_t<std::uint8_t> mode(n);
+  py::array_t<std::int32_t> errors(n);
+
+  topohat::BatchInput in{};
+  in.profiles = total > 0 ? profiles.data() : nullptr;
+  in.offsets = op;
+  in.n = static_cast<std::int64_t>(n);
+  in.distances_km = n > 0 ? distances_km.data() : nullptr;
+  in.tx_heights = tx.per_path ? tx.arr.data() : nullptr;
+  in.tx_height_scalar = tx.scalar;
+  in.rx_heights = rx.per_path ? rx.arr.data() : nullptr;
+  in.rx_height_scalar = rx.scalar;
+  const topohat::BatchOutput out{n > 0 ? loss_db.mutable_data() : nullptr, n > 0 ? warnings.mutable_data() : nullptr,
+                                 n > 0 ? mode.mutable_data() : nullptr, n > 0 ? errors.mutable_data() : nullptr};
+  const topohat::RadioParams rp{freq_mhz, polarization, climate, eps, sgm, ens0, mdvar, confidence, reliability};
+  {
+    // Every input array stays referenced (by the arguments and locals above) until after the release ends.
+    py::gil_scoped_release release;
+    topohat::p2p_cr_batch(in, rp, nthreads, out);
+  }
+  py::object cls = py::module_::import("itm_pybind._types").attr("BatchResult");
+  return cls(loss_db, warnings, mode, errors);
+}
+
 py::tuple warning_names_tuple(long long mask) {
   std::vector<std::string> names;
   for (int bit = 0; bit < 63; ++bit) {
@@ -444,4 +533,17 @@ PYBIND11_MODULE(_native, m) {
       py::kw_only(), py::arg("terrain_profile_m"), py::arg("distance_km"), py::arg("freq_mhz"), py::arg("tx_height_m"),
       py::arg("rx_height_m"), py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005,
       py::arg("ens0") = 301.0, py::arg("confidence_pct") = 50.0, py::arg("reliability_pct") = 50.0, py::arg("mdvar") = 12);
+
+  m.def(
+      "itm_p2p_batch",
+      [](ProfileArray profiles, py::object offsets, ProfileArray distances_km, py::object tx_height_m,
+         py::object rx_height_m, double freq_mhz, int polarization, int climate, double eps, double sgm, double ens0,
+         int mdvar, double confidence_pct, double reliability_pct, int threads) {
+        return itm_p2p_batch_impl(profiles, offsets, distances_km, tx_height_m, rx_height_m, freq_mhz, polarization,
+                                  climate, eps, sgm, ens0, mdvar, confidence_pct, reliability_pct, threads);
+      },
+      py::arg("profiles"), py::arg("offsets"), py::arg("distances_km"), py::kw_only(),
+      py::arg("tx_height_m"), py::arg("rx_height_m"), py::arg("freq_mhz"), py::arg("polarization"), py::arg("climate"),
+      py::arg("eps") = 15.0, py::arg("sgm") = 0.005, py::arg("ens0") = 301.0, py::arg("mdvar") = 12,
+      py::arg("confidence_pct") = 50.0, py::arg("reliability_pct") = 50.0, py::arg("threads") = 0);
 }

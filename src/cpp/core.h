@@ -34,4 +34,29 @@ struct PathResult {
 PathResult p2p_cr_path(const double *elev, std::ptrdiff_t n, double distance_km, double tx_height_m,
                        double rx_height_m, const RadioParams &rp, std::vector<double> &pfl_scratch);
 
+struct BatchInput {
+  const double *profiles;
+  const std::int64_t *offsets;
+  std::int64_t n;
+  const double *distances_km;
+  const double *tx_heights;
+  double tx_height_scalar; // tx_heights == nullptr means "use the scalar"
+  const double *rx_heights;
+  double rx_height_scalar;
+};
+
+struct BatchOutput {
+  double *loss_db;
+  std::uint32_t *warnings;
+  std::uint8_t *mode;
+  std::int32_t *errors;
+};
+
+// 0 -> min(8, max(1, hardware_concurrency())); N >= 1 -> min(N, 64).
+int resolve_threads(int requested);
+
+// Path i is profiles[offsets[i] .. offsets[i+1]) at distances_km[i]. Every path gets a result: a failed path
+// has loss NaN, warnings 0, mode 0 and its code in errors. The caller has validated offsets. Does not touch Python.
+void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int threads, const BatchOutput &out);
+
 } // namespace topohat

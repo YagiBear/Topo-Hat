@@ -1,5 +1,7 @@
 from typing import Any
 
+from itm_pybind._types import BatchResult
+
 ERROR__TX_TERMINAL_HEIGHT: int
 ERROR__RX_TERMINAL_HEIGHT: int
 ERROR__INVALID_RADIO_CLIMATE: int
@@ -164,3 +166,22 @@ def itm_p2p_ex(
     reliability_pct: float = 50.0,
     mdvar: int = 12,
 ) -> P2PResult: ...
+
+def itm_p2p_batch(
+    profiles: Any,
+    offsets: Any,
+    distances_km: Any,
+    *,
+    freq_mhz: float,
+    tx_height_m: Any,
+    rx_height_m: Any,
+    polarization: int,
+    climate: int,
+    eps: float = 15.0,
+    sgm: float = 0.005,
+    ens0: float = 301.0,
+    mdvar: int = 12,
+    confidence_pct: float = 50.0,
+    reliability_pct: float = 50.0,
+    threads: int = 0,
+) -> BatchResult: ...

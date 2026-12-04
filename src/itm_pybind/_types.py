@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
+import numpy as np
+
 
 class ItmError(RuntimeError):
     """The model reported an error code.
@@ -20,3 +24,12 @@ class ItmError(RuntimeError):
 
     def __reduce__(self):
         return (type(self), (self.code, self.name, self.meaning, self.context, self.warnings))
+
+
+class BatchResult(NamedTuple):
+    """Four arrays, one value per path. ``errors`` is 0 for a good path; a failed path has NaN loss."""
+
+    loss_db: np.ndarray  # float64
+    warnings: np.ndarray  # uint32
+    mode: np.ndarray  # uint8
+    errors: np.ndarray  # int32

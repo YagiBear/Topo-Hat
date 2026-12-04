@@ -1,7 +1,9 @@
 #include "core.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <thread>
 
 #include "Errors.h"
 #include "codes.h"
@@ -63,6 +65,37 @@ PathResult p2p_cr_path(const double *elev, std::ptrdiff_t n, double distance_km,
   r.delta_h_m = iv.delta_h__meter;
   r.free_space_loss_db = iv.A_fs__db;
   return r;
+}
+
+int resolve_threads(int requested) {
+  if (requested <= 0) {
+    const int hw = static_cast<int>(std::thread::hardware_concurrency());
+    return std::min(8, std::max(1, hw));
+  }
+  return std::min(requested, 64);
+}
+
+void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int /*threads*/, const BatchOutput &out) {
+  std::vector<double> scratch;
+  for (std::int64_t i = 0; i < in.n; ++i) {
+    const std::int64_t start = in.offsets[i];
+    const std::int64_t len = in.offsets[i + 1] - start;
+    const double *elev = len > 0 ? in.profiles + start : nullptr;
+    const double tx = in.tx_heights ? in.tx_heights[i] : in.tx_height_scalar;
+    const double rx = in.rx_heights ? in.rx_heights[i] : in.rx_height_scalar;
+    const PathResult r = p2p_cr_path(elev, static_cast<std::ptrdiff_t>(len), in.distances_km[i], tx, rx, rp, scratch);
+    if (r.error != 0) {
+      out.loss_db[i] = std::numeric_limits<double>::quiet_NaN();
+      out.warnings[i] = 0;
+      out.mode[i] = 0;
+      out.errors[i] = r.error;
+    } else {
+      out.loss_db[i] = r.loss_db;
+      out.warnings[i] = r.warnings;
+      out.mode[i] = r.mode;
+      out.errors[i] = 0;
+    }
+  }
 }
 
 } // namespace topohat
