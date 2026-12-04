@@ -1,16 +1,34 @@
 [build-system]
-requires = ["scikit-build-core>=0.9.0", "pybind11>=2.12"]
+requires = ["scikit-build-core>=0.10,<2", "pybind11>=2.13,<4"]
 build-backend = "scikit_build_core.build"
 
 [project]
 name = "itm-pybind"
-version = "0.1.0"
+version = "0.2.0"
 description = "Python bindings for NTIA ITS Irregular Terrain Model (ITM) C++"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Simon" }]
+keywords = ["itm", "irregular-terrain-model", "longley-rice", "radio", "propagation", "ntia"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: C++",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering",
+]
 dependencies = ["numpy>=1.24"]
+
+[project.urls]
+Homepage = "https://github.com/YagiBear/Topo-Hat"
+Issues = "https://github.com/YagiBear/Topo-Hat/issues"
+Changelog = "https://github.com/YagiBear/Topo-Hat/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = ["pytest>=7.0"]
@@ -19,6 +37,8 @@ test = ["pytest>=7.0"]
 cmake.version = ">=3.20"
 wheel.packages = ["src/itm_pybind"]
 build.verbose = false
+wheel.license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "third_party/itm/LICENSE.md"]
+sdist.exclude = ["third_party/itm/dotnet/**", "docs/**", ".github/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
