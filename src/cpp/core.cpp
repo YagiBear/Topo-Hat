@@ -86,14 +86,19 @@ namespace {
 // make the shared counter cheap and short enough to balance paths of very different length.
 constexpr std::int64_t kChunkPaths = 32;
 
+// Per-thread working vectors, created once by each thread and reused for every path it handles.
+struct Scratch {
+  std::vector<double> elev, pfl;
+};
+
 void run_path(const BatchInput &in, const RadioParams &rp, const BatchOutput &out, std::int64_t i,
-              std::vector<double> &scratch) {
+              Scratch &scratch) {
   const std::int64_t start = in.offsets[i];
   const std::int64_t len = in.offsets[i + 1] - start;
   const double *elev = len > 0 ? in.profiles + start : nullptr;
   const double tx = in.tx_heights ? in.tx_heights[i] : in.tx_height_scalar;
   const double rx = in.rx_heights ? in.rx_heights[i] : in.rx_height_scalar;
-  const PathResult r = p2p_cr_path(elev, static_cast<std::ptrdiff_t>(len), in.distances_km[i], tx, rx, rp, scratch);
+  const PathResult r = p2p_cr_path(elev, static_cast<std::ptrdiff_t>(len), in.distances_km[i], tx, rx, rp, scratch.pfl);
   if (r.error != 0) {
     out.loss_db[i] = std::numeric_limits<double>::quiet_NaN();
     out.warnings[i] = 0;
@@ -116,15 +121,15 @@ struct Shared {
 };
 
 // Takes chunks until none are left. Never throws: the first exception is kept for the calling thread.
-void worker(const BatchInput &in, const RadioParams &rp, const BatchOutput &out, std::int64_t chunks,
+void worker(std::int64_t n, std::int64_t chunks, const std::function<void(std::int64_t, Scratch &)> &do_path,
             Shared &sh) noexcept {
   try {
-    std::vector<double> scratch;
+    Scratch scratch;
     while (!sh.failed.load(std::memory_order_relaxed)) {
       const std::int64_t c = sh.next_chunk.fetch_add(1, std::memory_order_relaxed);
       if (c >= chunks) break;
-      const std::int64_t end = std::min(in.n, (c + 1) * kChunkPaths);
-      for (std::int64_t i = c * kChunkPaths; i < end; ++i) run_path(in, rp, out, i, scratch);
+      const std::int64_t end = std::min(n, (c + 1) * kChunkPaths);
+      for (std::int64_t i = c * kChunkPaths; i < end; ++i) do_path(i, scratch);
     }
   } catch (...) {
     sh.failed.store(true, std::memory_order_relaxed);
@@ -150,11 +155,12 @@ struct Joiner {
   }
 };
 
-} // namespace
-
-void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int threads, const BatchOutput &out) {
-  if (in.n <= 0) return;
-  const std::int64_t chunks = (in.n + kChunkPaths - 1) / kChunkPaths;
+// Calls do_path(i, scratch) once for every i in [0, n), in chunks, on up to `threads` threads (the calling thread
+// is one of them). Every thread started is joined before this returns. The first exception thrown by do_path is
+// rethrown here after the join. do_path must write only to storage owned by index i.
+void run_indexed(std::int64_t n, int threads, const std::function<void(std::int64_t, Scratch &)> &do_path) {
+  if (n <= 0) return;
+  const std::int64_t chunks = (n + kChunkPaths - 1) / kChunkPaths;
   const std::int64_t want = std::min<std::int64_t>(std::max(threads, 1), chunks);
 
   Shared sh;
@@ -164,16 +170,22 @@ void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int threads, cons
       try {
         joiner.threads.reserve(static_cast<std::size_t>(want - 1));
         for (std::int64_t t = 1; t < want; ++t) {
-          joiner.threads.emplace_back(worker, std::cref(in), std::cref(rp), std::cref(out), chunks, std::ref(sh));
+          joiner.threads.emplace_back(worker, n, chunks, std::cref(do_path), std::ref(sh));
         }
       } catch (...) {
         // A thread could not be started: carry on with the threads that did start and this one.
       }
     }
-    worker(in, rp, out, chunks, sh);
+    worker(n, chunks, do_path, sh);
   } // every started thread is joined here
   if (sh.first_error) std::rethrow_exception(sh.first_error);
   if (sh.failed.load()) throw std::runtime_error("batch worker failed");
+}
+
+} // namespace
+
+void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int threads, const BatchOutput &out) {
+  run_indexed(in.n, threads, [&](std::int64_t i, Scratch &scratch) { run_path(in, rp, out, i, scratch); });
 }
 
 } // namespace topohat
