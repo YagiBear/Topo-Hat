@@ -43,7 +43,9 @@ inline constexpr CodeInfo kErrors[] = {
     {1021, "ERROR__SURFACE_REFRACTIVITY_SMALL", "Internally computed surface refractivity value is too small"},
     {1022, "ERROR__SURFACE_REFRACTIVITY_LARGE", "Internally computed surface refractivity value is too large"},
     {kErrTerrainMissing, "ERROR__TERRAIN_MISSING", "Terrain is missing along the path"},
-    {kErrPathTooShort, "ERROR__PATH_TOO_SHORT", "Path distance is not a finite number greater than zero"},
+    {kErrPathTooShort, "ERROR__PATH_TOO_SHORT",
+     "Path distance is too short: not a finite number greater than zero (single and batch calls), "
+     "or under 1 m (sweep)"},
     {kErrNonFiniteElevation, "ERROR__NON_FINITE_ELEVATION",
      "The terrain profile holds a value that is not a finite number"},
     {kErrProfileTooShort, "ERROR__PROFILE_TOO_SHORT", "The terrain profile has fewer than 2 samples"},

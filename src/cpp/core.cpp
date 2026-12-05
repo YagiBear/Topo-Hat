@@ -72,6 +72,37 @@ PathResult p2p_cr_path(const double *elev, std::ptrdiff_t n, double distance_km,
   return r;
 }
 
+namespace {
+
+// Position in pixel units; true when inside the rectangle spanned by the outer pixel centres.
+bool locate(const Grid &g, double x, double y, double &fx, double &fy) {
+  fx = (x - g.origin_x) / g.pixel_dx;
+  fy = (y - g.origin_y) / g.pixel_dy;
+  return std::isfinite(fx) && std::isfinite(fy) && fx >= 0.0 && fx <= static_cast<double>(g.cols - 1) && fy >= 0.0 &&
+         fy <= static_cast<double>(g.rows - 1);
+}
+
+} // namespace
+
+bool sample_height(const Grid &g, double x, double y, double &z) {
+  double fx, fy;
+  if (!locate(g, x, y, fx, fy)) return false;
+  const std::int64_t j0 = std::min(static_cast<std::int64_t>(std::floor(fx)), g.cols - 2);
+  const std::int64_t i0 = std::min(static_cast<std::int64_t>(std::floor(fy)), g.rows - 2);
+  const std::int64_t j1 = j0 + 1;
+  const std::int64_t i1 = i0 + 1;
+  const double tx = fx - static_cast<double>(j0);
+  const double ty = fy - static_cast<double>(i0);
+  const float *row0 = g.elev + i0 * g.cols;
+  const float *row1 = g.elev + i1 * g.cols;
+  const double e00 = row0[j0], e01 = row0[j1], e10 = row1[j0], e11 = row1[j1];
+  if (std::isnan(e00) || std::isnan(e01) || std::isnan(e10) || std::isnan(e11)) return false;
+  const double top = e00 * (1.0 - tx) + e01 * tx;
+  const double bot = e10 * (1.0 - tx) + e11 * tx;
+  z = top * (1.0 - ty) + bot * ty;
+  return true;
+}
+
 int resolve_threads(int requested) {
   if (requested <= 0) {
     const int hw = static_cast<int>(std::thread::hardware_concurrency());
@@ -91,14 +122,7 @@ struct Scratch {
   std::vector<double> elev, pfl;
 };
 
-void run_path(const BatchInput &in, const RadioParams &rp, const BatchOutput &out, std::int64_t i,
-              Scratch &scratch) {
-  const std::int64_t start = in.offsets[i];
-  const std::int64_t len = in.offsets[i + 1] - start;
-  const double *elev = len > 0 ? in.profiles + start : nullptr;
-  const double tx = in.tx_heights ? in.tx_heights[i] : in.tx_height_scalar;
-  const double rx = in.rx_heights ? in.rx_heights[i] : in.rx_height_scalar;
-  const PathResult r = p2p_cr_path(elev, static_cast<std::ptrdiff_t>(len), in.distances_km[i], tx, rx, rp, scratch.pfl);
+void write_result(const BatchOutput &out, std::int64_t i, const PathResult &r) {
   if (r.error != 0) {
     out.loss_db[i] = std::numeric_limits<double>::quiet_NaN();
     out.warnings[i] = 0;
@@ -110,6 +134,55 @@ void run_path(const BatchInput &in, const RadioParams &rp, const BatchOutput &ou
     out.mode[i] = r.mode;
     out.errors[i] = 0;
   }
+}
+
+void run_path(const BatchInput &in, const RadioParams &rp, const BatchOutput &out, std::int64_t i,
+              Scratch &scratch) {
+  const std::int64_t start = in.offsets[i];
+  const std::int64_t len = in.offsets[i + 1] - start;
+  const double *elev = len > 0 ? in.profiles + start : nullptr;
+  const double tx = in.tx_heights ? in.tx_heights[i] : in.tx_height_scalar;
+  const double rx = in.rx_heights ? in.rx_heights[i] : in.rx_height_scalar;
+  const PathResult r = p2p_cr_path(elev, static_cast<std::ptrdiff_t>(len), in.distances_km[i], tx, rx, rp, scratch.pfl);
+  write_result(out, i, r);
+}
+
+void run_sweep_path(const SweepInput &in, const RadioParams &rp, const BatchOutput &out, std::int64_t i,
+                    Scratch &scratch) {
+  std::int64_t t, r;
+  if (in.pairs) {
+    t = r = i;
+  } else {
+    t = i / in.n_rx;
+    r = i % in.n_rx;
+  }
+  const double x0 = in.tx_x[t], y0 = in.tx_y[t];
+  const double dx = in.rx_x[r] - x0;
+  const double dy = in.rx_y[r] - y0;
+  const double distance_m = std::hypot(dx, dy);
+  if (distance_m < 1.0) return write_result(out, i, failure(kErrPathTooShort));
+  double fx, fy;
+  const double tx_h = in.tx_heights ? in.tx_heights[t] : in.tx_height_scalar;
+  const double rx_h = in.rx_heights ? in.rx_heights[r] : in.rx_height_scalar;
+  if (!height_ok(tx_h)) return write_result(out, i, failure(ERROR__TX_TERMINAL_HEIGHT));
+  if (!height_ok(rx_h)) return write_result(out, i, failure(ERROR__RX_TERMINAL_HEIGHT));
+  if (!locate(in.grid, x0, y0, fx, fy) || !locate(in.grid, in.rx_x[r], in.rx_y[r], fx, fy)) {
+    return write_result(out, i, failure(kErrTerrainMissing));
+  }
+  const double rounded = std::nearbyint(distance_m / in.step_m);
+  const std::int64_t intervals = rounded < 1.0 ? 1 : static_cast<std::int64_t>(rounded);
+  scratch.elev.resize(static_cast<std::size_t>(intervals + 1));
+  for (std::int64_t k = 0; k <= intervals; ++k) {
+    const double frac = static_cast<double>(k) / static_cast<double>(intervals);
+    double z;
+    if (!sample_height(in.grid, x0 + frac * dx, y0 + frac * dy, z)) {
+      return write_result(out, i, failure(kErrTerrainMissing));
+    }
+    scratch.elev[static_cast<std::size_t>(k)] = z;
+  }
+  write_result(out, i,
+               p2p_cr_path(scratch.elev.data(), static_cast<std::ptrdiff_t>(intervals + 1), distance_m / 1000.0, tx_h,
+                           rx_h, rp, scratch.pfl));
 }
 
 // State shared by the workers of one call. Lives on the calling thread's stack and outlives every worker.
@@ -186,6 +259,11 @@ void run_indexed(std::int64_t n, int threads, const std::function<void(std::int6
 
 void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int threads, const BatchOutput &out) {
   run_indexed(in.n, threads, [&](std::int64_t i, Scratch &scratch) { run_path(in, rp, out, i, scratch); });
+}
+
+void p2p_cr_sweep(const SweepInput &in, const RadioParams &rp, int threads, const BatchOutput &out) {
+  const std::int64_t n = in.pairs ? in.n_tx : in.n_tx * in.n_rx;
+  run_indexed(n, threads, [&](std::int64_t i, Scratch &scratch) { run_sweep_path(in, rp, out, i, scratch); });
 }
 
 } // namespace topohat
