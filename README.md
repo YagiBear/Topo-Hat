@@ -10,7 +10,7 @@ The package does one job: it turns a terrain profile and radio settings into a b
 pip install itm-pybind
 ```
 
-Wheels are built for CPython 3.11, 3.12 and 3.13 on Linux x86_64 and aarch64 (manylinux_2_28, so they need glibc 2.28 or newer). Until the first release is on PyPI, the same wheels are attached to each GitHub release. Other platforms build from source and are not tested. A source build needs CMake and a C++17 compiler.
+Wheels are built for CPython 3.11, 3.12 and 3.13 on Linux x86_64 and aarch64 (built in the manylinux_2_28 image, so they need glibc 2.28 or newer). Until the first release is on PyPI, the same wheels are attached to each GitHub release. Other platforms build from source and are not tested. A source build needs CMake and a C++17 compiler.
 
 From a source checkout:
 
@@ -193,7 +193,7 @@ Maintained for the author's needs. Issues and pull requests are welcome; there i
 
 ## Performance
 
-Compared to calling `itmlogic` (a pure-Python ITM port) from Python on identical synthetic inputs (mixed terrain profiles, 16 to 127 samples), a Linux dev measurement showed roughly 30 times lower mean latency per call for this wrapper (about 5 µs against about 150 µs per call in one run). Numbers vary by CPU and batch shape; repeat with `pip install itmlogic` and your own harness. The committed file `docs/superpowers/perf/itm_pybind_synthetic_timing.csv`, written by `scripts/generate_benchmark_csv.py`, holds timings of this package's native calls only; it does not contain the comparison numbers.
+Compared to calling `itmlogic` (a pure-Python ITM port) from Python on identical synthetic inputs (mixed terrain profiles, 16 to 127 samples), a Linux dev measurement showed roughly 30 times lower mean latency per call for this wrapper (about 5 µs against about 150 µs per call in one run). Numbers vary by CPU and batch shape; repeat with `pip install itmlogic` and your own harness. The committed file `benchmarks/itm_pybind_synthetic_timing.csv`, written by `scripts/generate_benchmark_csv.py`, holds timings of this package's native calls only; it does not contain the comparison numbers.
 
 For `itm_p2p_batch`, on a 20-core Linux x86_64 machine under moderate load, a batch of 20,000 paths of 301 samples took 0.104 s on one thread and 0.015 s on eight threads (about 5 µs and 0.75 µs per path).
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate docs/superpowers/perf/itm_pybind_synthetic_timing.csv (loss + native timing).
+"""Generate benchmarks/itm_pybind_synthetic_timing.csv (loss + native timing).
 
 Run from repo root after ``pip install -e .``.
 
@@ -59,7 +59,7 @@ def main() -> None:
         "-o",
         "--output",
         type=Path,
-        default=_REPO_ROOT / "docs/superpowers/perf/itm_pybind_synthetic_timing.csv",
+        default=_REPO_ROOT / "benchmarks/itm_pybind_synthetic_timing.csv",
     )
     args = ap.parse_args()
 

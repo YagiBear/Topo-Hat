@@ -603,7 +603,7 @@ PYBIND11_MODULE(_native, m) {
       "Point-to-point basic transmission loss in dB for a terrain profile, using confidence and reliability.\n"
       "terrain_profile_m holds evenly spaced elevations in metres along a path of distance_km kilometres.\n"
       "Heights are in metres and freq_mhz is in MHz. Returns the loss as a float, in dB.\n"
-      "Raises ValueError for a bad argument and ItmError when NTIA reports an error.",
+      "Raises ValueError or TypeError for a bad argument and ItmError when NTIA reports an error.",
       py::kw_only(), py::arg("terrain_profile_m"), py::arg("distance_km"), py::arg("freq_mhz"), py::arg("tx_height_m"),
       py::arg("rx_height_m"), py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005,
       py::arg("ens0") = 301.0, py::arg("confidence_pct") = 50.0, py::arg("reliability_pct") = 50.0, py::arg("mdvar") = 12);
@@ -617,10 +617,11 @@ PYBIND11_MODULE(_native, m) {
                                         polarization, climate, eps, sgm, ens0, mdvar, time_pct, location_pct,
                                         situation_pct);
       },
-      "Point-to-point basic transmission loss in dB for a terrain profile, using time, location and situation percentages.\n"
+      "Point-to-point basic transmission loss in dB for a terrain profile, using time, location and situation\n"
+      "percentages.\n"
       "terrain_profile_m holds evenly spaced elevations in metres along a path of distance_km kilometres.\n"
       "Heights are in metres and freq_mhz is in MHz. Returns the loss as a float, in dB.\n"
-      "Raises ValueError for a bad argument and ItmError when NTIA reports an error.",
+      "Raises ValueError or TypeError for a bad argument and ItmError when NTIA reports an error.",
       py::kw_only(), py::arg("terrain_profile_m"), py::arg("distance_km"), py::arg("freq_mhz"), py::arg("tx_height_m"),
       py::arg("rx_height_m"), py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005,
       py::arg("ens0") = 301.0, py::arg("mdvar") = 12, py::arg("time_pct"), py::arg("location_pct"),
@@ -636,9 +637,10 @@ PYBIND11_MODULE(_native, m) {
                                      confidence_pct, reliability_pct);
       },
       "Area-mode basic transmission loss in dB, using confidence and reliability.\n"
-      "There is no profile: delta_h_m (metres) describes the terrain irregularity, and the siting criteria are 0 to 2.\n"
+      "There is no profile: delta_h_m (metres) describes the terrain irregularity, and the siting criteria are\n"
+      "0 to 2.\n"
       "Distance is in km, heights in metres, freq_mhz in MHz. Returns the loss as a float, in dB.\n"
-      "Raises ValueError for a bad argument and ItmError when NTIA reports an error.",
+      "Raises ValueError or TypeError for a bad argument and ItmError when NTIA reports an error.",
       py::kw_only(), py::arg("distance_km"), py::arg("delta_h_m"), py::arg("tx_siting_criteria"),
       py::arg("rx_siting_criteria"), py::arg("freq_mhz"), py::arg("tx_height_m"), py::arg("rx_height_m"),
       py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005, py::arg("ens0") = 301.0,
@@ -654,9 +656,10 @@ PYBIND11_MODULE(_native, m) {
                                          time_pct, location_pct, situation_pct);
       },
       "Area-mode basic transmission loss in dB, using time, location and situation percentages.\n"
-      "There is no profile: delta_h_m (metres) describes the terrain irregularity, and the siting criteria are 0 to 2.\n"
+      "There is no profile: delta_h_m (metres) describes the terrain irregularity, and the siting criteria are\n"
+      "0 to 2.\n"
       "Distance is in km, heights in metres, freq_mhz in MHz. Returns the loss as a float, in dB.\n"
-      "Raises ValueError for a bad argument and ItmError when NTIA reports an error.",
+      "Raises ValueError or TypeError for a bad argument and ItmError when NTIA reports an error.",
       py::kw_only(), py::arg("distance_km"), py::arg("delta_h_m"), py::arg("tx_siting_criteria"),
       py::arg("rx_siting_criteria"), py::arg("freq_mhz"), py::arg("tx_height_m"), py::arg("rx_height_m"),
       py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005, py::arg("ens0") = 301.0,
@@ -664,7 +667,8 @@ PYBIND11_MODULE(_native, m) {
 
   py::class_<topohat::PathResult>(m, "P2PResult",
                                  "Result of itm_p2p_ex. Read-only attributes: loss_db, warnings, warning_names, mode,\n"
-                                 "d_hzn_tx_m, d_hzn_rx_m, theta_hzn_tx, theta_hzn_rx, delta_h_m and free_space_loss_db.")
+                                 "d_hzn_tx_m, d_hzn_rx_m, theta_hzn_tx, theta_hzn_rx, delta_h_m and\n"
+                                 "free_space_loss_db. Instances can be pickled.")
       .def_property_readonly("loss_db", [](const topohat::PathResult &r) { return r.loss_db; })
       .def_property_readonly("warnings", [](const topohat::PathResult &r) { return static_cast<unsigned int>(r.warnings); })
       .def_property_readonly("warning_names",
@@ -676,6 +680,26 @@ PYBIND11_MODULE(_native, m) {
       .def_property_readonly("theta_hzn_rx", [](const topohat::PathResult &r) { return r.theta_hzn_rx; })
       .def_property_readonly("delta_h_m", [](const topohat::PathResult &r) { return r.delta_h_m; })
       .def_property_readonly("free_space_loss_db", [](const topohat::PathResult &r) { return r.free_space_loss_db; })
+      .def(py::pickle(
+          [](const topohat::PathResult &r) {
+            return py::make_tuple(r.loss_db, r.warnings, static_cast<unsigned int>(r.mode), r.error, r.d_hzn_tx_m,
+                                  r.d_hzn_rx_m, r.theta_hzn_tx, r.theta_hzn_rx, r.delta_h_m, r.free_space_loss_db);
+          },
+          [](py::tuple t) {
+            if (t.size() != 10) throw py::value_error("P2PResult state must be a tuple of 10 items");
+            topohat::PathResult r;
+            r.loss_db = t[0].cast<double>();
+            r.warnings = t[1].cast<std::uint32_t>();
+            r.mode = static_cast<std::uint8_t>(t[2].cast<unsigned int>());
+            r.error = t[3].cast<std::int32_t>();
+            r.d_hzn_tx_m = t[4].cast<double>();
+            r.d_hzn_rx_m = t[5].cast<double>();
+            r.theta_hzn_tx = t[6].cast<double>();
+            r.theta_hzn_rx = t[7].cast<double>();
+            r.delta_h_m = t[8].cast<double>();
+            r.free_space_loss_db = t[9].cast<double>();
+            return r;
+          }))
       .def("__repr__", [](const topohat::PathResult &r) {
         const char *mode = topohat::find_mode_name(r.mode);
         std::ostringstream oss;
@@ -699,9 +723,10 @@ PYBIND11_MODULE(_native, m) {
                                eps, sgm, ens0, mdvar, confidence_pct, reliability_pct);
       },
       "Point-to-point loss like itm_p2p_loss_db, with more detail.\n"
-      "Returns a P2PResult with the loss in dB, the warning flags, the propagation mode, the horizon distances (m)\n"
-      "and angles (radians), the terrain irregularity (m) and the free-space loss (dB).\n"
-      "Raises ValueError for a bad argument and ItmError when NTIA reports an error.",
+      "Returns a P2PResult with the loss in dB, the warning flags, the propagation mode, the horizon distances\n"
+      "(m) and angles (radians), the terrain irregularity (m) and the free-space loss (dB).\n"
+      "Raises ValueError or TypeError for a bad argument and ItmError when NTIA reports an error.\n"
+      "A reported success with a loss that is not finite also raises ItmError, with code 2004.",
       py::kw_only(), py::arg("terrain_profile_m"), py::arg("distance_km"), py::arg("freq_mhz"), py::arg("tx_height_m"),
       py::arg("rx_height_m"), py::arg("polarization"), py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005,
       py::arg("ens0") = 301.0, py::arg("confidence_pct") = 50.0, py::arg("reliability_pct") = 50.0, py::arg("mdvar") = 12);
@@ -716,9 +741,11 @@ PYBIND11_MODULE(_native, m) {
       },
       "Predict many point-to-point paths in one call, on several threads, with the GIL released.\n"
       "profiles is one 1-D array of elevations (m) with the paths packed end to end; path i is\n"
-      "profiles[offsets[i]:offsets[i + 1]], so n paths need n + 1 integer offsets. distances_km has one length (km) per path.\n"
+      "profiles[offsets[i]:offsets[i + 1]], so n paths need n + 1 integer offsets. distances_km has one length\n"
+      "(km) per path.\n"
       "Returns BatchResult(loss_db, warnings, mode, errors), one value per path. A bad path does not raise:\n"
-      "its loss_db is NaN and its code is in errors (0 means good). Errors in the shared arguments raise ValueError or TypeError.",
+      "its loss_db is NaN and its code is in errors (0 means good). Errors in the shared arguments raise\n"
+      "ValueError or TypeError.",
       py::arg("profiles"), py::arg("offsets"), py::arg("distances_km"), py::kw_only(),
       py::arg("tx_height_m"), py::arg("rx_height_m"), py::arg("freq_mhz"), py::arg("polarization"), py::arg("climate"),
       py::arg("eps") = 15.0, py::arg("sgm") = 0.005, py::arg("ens0") = 301.0, py::arg("mdvar") = 12,
@@ -739,7 +766,8 @@ PYBIND11_MODULE(_native, m) {
       "elevation is a 2-D array of metres (rounded to float32; NaN means missing terrain, infinity is refused).\n"
       "Grid: elevation[row, col]; (origin_x, origin_y) is the centre of pixel [0, 0]; pixel_dx > 0 and pixel_dy != 0\n"
       "(negative when row 0 is north) are the pixel sizes in metres. Heights are bilinear between pixel centres.\n"
-      "A point outside the rectangle of outer pixel centres, or next to a NaN pixel, has no terrain.\n"
+      "A point outside the rectangle of outer pixel centres has no terrain. A sample has no terrain when one of\n"
+      "the four pixel centres around it is NaN, even one with zero weight.\n"
       "tx_x, tx_y, rx_x, rx_y are 1-D coordinates in metres in the same plane. A path is sampled every step_m\n"
       "metres (nearest whole number of steps, at least one, halves round to even), end points included.\n"
       "pairing=\"all\" predicts every transmitter to every receiver: results have shape (n_tx, n_rx), path\n"
