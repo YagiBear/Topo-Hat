@@ -31,8 +31,8 @@ def test_everything_native_is_exported_at_top_level():
         assert name in itm_pybind.__all__
 
 
-def test_version_is_0_2_0():
-    assert itm_pybind.__version__ == "0.2.0"
+def test_version_is_0_3_0():
+    assert itm_pybind.__version__ == "0.3.0"
 
 
 def test_every_public_callable_and_class_has_a_docstring():

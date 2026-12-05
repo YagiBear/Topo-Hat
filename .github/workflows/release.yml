@@ -62,6 +62,8 @@ jobs:
         run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
 
   pypi:
+    # Turned on by the repository variable PYPI_PUBLISH once PyPI trusted publishing is registered.
+    if: vars.PYPI_PUBLISH == 'true'
     needs: build
     runs-on: ubuntu-latest
     environment: pypi
