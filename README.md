@@ -10,7 +10,7 @@ The package does one job: it turns a terrain profile and radio settings into a b
 pip install itm-pybind
 ```
 
-Wheels are built for CPython 3.11, 3.12 and 3.13 on Linux x86_64 and aarch64 (manylinux_2_28, so they need glibc 2.28 or newer). Until the first release is on PyPI, the same wheels are attached to each GitHub release. Other platforms build from source and are not tested. A source build needs CMake and a C++17 compiler.
+Wheels are built for CPython 3.11, 3.12 and 3.13 on Linux x86_64 and aarch64 (built in the manylinux_2_28 image, so they need glibc 2.28 or newer). Until the first release is on PyPI, the same wheels are attached to each GitHub release. Other platforms build from source and are not tested. A source build needs CMake and a C++17 compiler.
 
 From a source checkout:
 
@@ -141,9 +141,55 @@ print(error_name(int(result.errors[2])))  # ERROR__PROFILE_TOO_SHORT
   | `mode` | uint8 | Propagation mode; 0 for a failed path |
   | `errors` | int32 | 0 for a good path, otherwise an error code (see below) |
 
-- A bad path does not raise. It gets NaN loss, warnings 0, mode 0 and a non-zero code in `errors`, and the other paths are unaffected. `errors` holds 0 for a good path, NTIA's code (1000 to 1022; there is no 1015), or one of this package's codes 2001 to 2004 (2000 is reserved). Always check `errors` before you use `loss_db`.
+- A bad path does not raise. It gets NaN loss, warnings 0, mode 0 and a non-zero code in `errors`, and the other paths are unaffected. `errors` holds 0 for a good path, NTIA's code (1000 to 1022; there is no 1015), or one of this package's codes 2000 to 2004 (2000 only from `itm_sweep`). Always check `errors` before you use `loss_db`.
 - Everything shared by the whole batch is checked before any path runs, and a bad value raises `ValueError`, or `TypeError` when a value cannot be read as numbers. That covers the radio arguments (`freq_mhz`, `polarization`, `climate`, `eps`, `sgm`, `ens0`, `mdvar`), the percentages, `threads`, the shape and dtype of `profiles`, `offsets` and `distances_km`, the offsets themselves, and a single-number height.
 - `threads=0` (the default) uses the number of cores the machine reports, at most 8. That number ignores CPU affinity and container limits, so pass an explicit `threads` inside a container with a CPU quota. An explicit count is capped at 64, and a negative count raises. Threads are started for the call and joined before it returns; nothing keeps running afterwards. A batch of 32 paths or fewer runs on the calling thread. The GIL is released while the paths compute.
+
+## A whole grid at once: `itm_sweep`
+
+`itm_sweep` predicts every path between some transmitters and some receivers over an elevation array. You give it the array and the coordinates. It cuts each terrain profile out of the array inside the call, then runs the model on it, on several threads, with the GIL released. It returns the same `BatchResult` as `itm_p2p_batch`.
+
+```python
+import numpy as np
+from itm_pybind import itm_sweep
+
+# A synthetic 201 x 201 surface with 30 m pixels. Heights are in metres.
+rows, cols = np.mgrid[0:201, 0:201]
+elevation = 100.0 + 20.0 * np.sin(rows / 15.0) * np.cos(cols / 11.0)
+
+# One transmitter at the centre of the array, every pixel centre as a receiver.
+tx_x, tx_y = np.array([3000.0]), np.array([3000.0])
+rx_x = (cols * 30.0).ravel().astype(float)
+rx_y = (rows * 30.0).ravel().astype(float)
+
+result = itm_sweep(
+    elevation, 0.0, 0.0, 30.0, 30.0,   # origin_x, origin_y, pixel_dx, pixel_dy
+    tx_x, tx_y, rx_x, rx_y,
+    step_m=30.0, tx_height_m=30.0, rx_height_m=2.0,
+    freq_mhz=450.0, polarization=1, climate=5,
+)
+print(result.loss_db.shape)           # (1, 40401)
+print(np.count_nonzero(result.errors), result.errors.max())  # 1 2001: the zero-length path
+```
+
+The grid:
+
+- `elevation` is a 2-D array in metres, at least 2 x 2. It is rounded to float32, which keeps heights to within 0.0005 m up to 8,000 m. NaN means missing terrain. Infinity (or a value too large for float32) raises `ValueError`.
+- `elevation[row, col]` has its centre at `x = origin_x + col * pixel_dx`, `y = origin_y + row * pixel_dy`. So `(origin_x, origin_y)` is the centre of pixel `[0, 0]`. `pixel_dx` must be greater than zero. `pixel_dy` is any non-zero number: make it negative when row 0 is the north edge.
+- All coordinates are metres on one flat plane. The package does no map projection: give it coordinates in a local metric plane.
+- Heights are bilinear between pixel centres. A point outside the rectangle of the outer pixel centres has no terrain. A sample also has no terrain when any of the four pixel centres around it is NaN, even one that adds nothing to its height.
+- A path is sampled every `step_m` metres: the nearest whole number of steps, at least one, with halves rounded to the even number. Both end points are always samples.
+
+The call:
+
+- `tx_x`, `tx_y`, `rx_x` and `rx_y` are 1-D arrays of finite numbers. `tx_x` and `tx_y` must have the same length, and so must `rx_x` and `rx_y`.
+- `pairing="all"` (the default) predicts every transmitter to every receiver. Each result array has shape `(n_tx, n_rx)`, and path `t * n_rx + r` runs from transmitter `t` to receiver `r`. `pairing="pairs"` predicts transmitter `i` to receiver `i`: the arrays have shape `(n,)`, and there must be as many transmitters as receivers.
+- At most 50,000,000 paths in one call. `step_m` must also be large enough that the array's diagonal needs at most 10,000,000 samples per path.
+- `tx_height_m` and `rx_height_m` are one number for every path, or a 1-D array with one value per transmitter and per receiver (per path with `pairing="pairs"`). As in the batch, a bad element fails only its own path, with code 1000 or 1001.
+- The radio arguments, the percentages and `threads` work as in `itm_p2p_batch`, and the same checks apply.
+- A bad path does not raise. Its loss is NaN and its code is in `errors`. Besides the codes of the batch, a sweep reports 2000 when the path has no terrain, and 2001 when the path is under 1 m long. A path from a point to itself is code 2001. Always check `errors` before you use `loss_db`.
+
+As in the batch, `mode` is chosen by distance, not by obstruction. Do not use it to decide whether a path is blocked.
 
 ## Errors and warnings
 
@@ -173,15 +219,15 @@ The module exports every code as a constant (`ERROR__*`, `WARN__*`, `MODE__*`) a
 - `warning_names(mask)`, which returns the names of the bits set in a mask
 - `mode_name(mode)`
 
-Codes 1000 to 1022 are NTIA's (there is no 1015). `itm_p2p_ex` raises them as `ItmError`; a batch reports them in `errors`, together with a failed per-path height (1000 for the transmitter, 1001 for the receiver). This package adds these codes:
+Codes 1000 to 1022 are NTIA's (there is no 1015). `itm_p2p_ex` raises them as `ItmError`; a batch or a sweep reports them in `errors`, together with a failed per-path height (1000 for the transmitter, 1001 for the receiver). This package adds these codes:
 
 | Code | Name | Meaning |
 |---|---|---|
-| 2000 | `ERROR__TERRAIN_MISSING` | Reserved. No call returns it yet. |
-| 2001 | `ERROR__PATH_TOO_SHORT` | The path distance is not a finite number greater than zero |
+| 2000 | `ERROR__TERRAIN_MISSING` | Returned by `itm_sweep` only: an end point or a sample of the path is outside the array, or a sample has a NaN among the four pixel centres around it |
+| 2001 | `ERROR__PATH_TOO_SHORT` | The path is too short. For a single or batch call: the distance is not a finite number greater than zero. For `itm_sweep`: the path is under 1 m long |
 | 2002 | `ERROR__NON_FINITE_ELEVATION` | The profile holds a value that is not a finite number |
 | 2003 | `ERROR__PROFILE_TOO_SHORT` | The profile has fewer than 2 samples |
-| 2004 | `ERROR__NON_FINITE_RESULT` | The model reported success but the loss is not a finite number. A guard: `itm_p2p_ex` would raise it as `ItmError` and a batch would report it in `errors` |
+| 2004 | `ERROR__NON_FINITE_RESULT` | The model reported success but the loss is not a finite number. A guard: `itm_p2p_ex` would raise it as `ItmError`; a batch or a sweep reports it in `errors` |
 
 ## Predictions are estimates
 
@@ -193,9 +239,18 @@ Maintained for the author's needs. Issues and pull requests are welcome; there i
 
 ## Performance
 
-Compared to calling `itmlogic` (a pure-Python ITM port) from Python on identical synthetic inputs (mixed terrain profiles, 16 to 127 samples), a Linux dev measurement showed roughly 30 times lower mean latency per call for this wrapper (about 5 µs against about 150 µs per call in one run). Numbers vary by CPU and batch shape; repeat with `pip install itmlogic` and your own harness. The committed file `docs/superpowers/perf/itm_pybind_synthetic_timing.csv`, written by `scripts/generate_benchmark_csv.py`, holds timings of this package's native calls only; it does not contain the comparison numbers.
+Compared to calling `itmlogic` (a pure-Python ITM port) from Python on identical synthetic inputs (mixed terrain profiles, 16 to 127 samples), a Linux dev measurement showed roughly 30 times lower mean latency per call for this wrapper (about 5 µs against about 150 µs per call in one run). Numbers vary by CPU and batch shape; repeat with `pip install itmlogic` and your own harness. The committed file `benchmarks/itm_pybind_synthetic_timing.csv`, written by `scripts/generate_benchmark_csv.py`, holds timings of this package's native calls only; it does not contain the comparison numbers.
 
 For `itm_p2p_batch`, on a 20-core Linux x86_64 machine under moderate load, a batch of 20,000 paths of 301 samples took 0.104 s on one thread and 0.015 s on eight threads (about 5 µs and 0.75 µs per path).
+
+For `itm_sweep`, the test was a 1025 x 1025 fractal surface with 30 m pixels, one transmitter at the centre, and every pixel centre within 15 km as a receiver (785,348 paths), with a 30 m step. The machine was a 13th Gen Intel Core i9-13900HK with 20 logical CPUs, Linux and CPython 3.12. The timings were measured under load: the machine was shared, and its 1-minute load average was 6.6 to 10.5 during the run (that includes the benchmark's own threads). The baseline cut each profile with numpy in a plain Python loop over the paths, then called `itm_p2p_batch`.
+
+| Call | 1 thread | 8 threads |
+|---|---|---|
+| numpy sampling + `itm_p2p_batch` | 52.7 µs per path | 45.4 µs per path |
+| `itm_sweep` | 9.8 µs per path | 1.8 µs per path |
+
+The baseline cuts profiles in a Python loop, so part of the gap is Python overhead and not the model itself. Numbers vary by CPU and load. The rows are in `benchmarks/sweep_timing.csv`, written by `scripts/benchmark_sweep.py`. The older file `benchmarks/itm_pybind_synthetic_timing.csv` (see above) holds the timings of the single calls.
 
 ## Licence
 

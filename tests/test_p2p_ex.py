@@ -121,3 +121,53 @@ def test_ntia_error_carries_the_same_warnings_as_the_plain_call():
     assert extended.value.code == plain.value.code == ERROR__SURFACE_REFRACTIVITY_SMALL
     assert extended.value.warnings == plain.value.warnings
     assert extended.value.warnings != 0
+
+
+_RESULT_ATTRS = (
+    "loss_db",
+    "warnings",
+    "warning_names",
+    "mode",
+    "d_hzn_tx_m",
+    "d_hzn_rx_m",
+    "theta_hzn_tx",
+    "theta_hzn_rx",
+    "delta_h_m",
+    "free_space_loss_db",
+)
+
+
+def test_p2p_result_pickles():
+    import copy
+    import pickle
+
+    r = ex(ridge(), 10.0)
+    for clone in (pickle.loads(pickle.dumps(r)), copy.deepcopy(r)):
+        assert type(clone) is type(r)
+        for name in _RESULT_ATTRS:
+            assert getattr(clone, name) == getattr(r, name), name
+        assert repr(clone) == repr(r)
+
+
+def _state_with(index, value):
+    state = list(ex(ridge(), 10.0).__getstate__())
+    state[index] = value
+    return tuple(state)
+
+
+@pytest.mark.parametrize(
+    "state,exc,message",
+    [
+        ((1.0, 2), ValueError, "tuple of 10 items"),
+        (_state_with(2, 4), ValueError, "mode outside 0 to 3"),
+        (_state_with(2, 2**40), TypeError, "wrong type or out of range"),
+        (_state_with(2, -1), TypeError, "wrong type or out of range"),
+        (_state_with(1, -1), TypeError, "wrong type or out of range"),
+        (_state_with(3, 2**40), TypeError, "wrong type or out of range"),
+        (_state_with(0, "loud"), TypeError, "wrong type or out of range"),
+    ],
+)
+def test_p2p_result_rejects_bad_state(state, exc, message):
+    r = ex(ridge(), 10.0)
+    with pytest.raises(exc, match=message):
+        type(r).__new__(type(r)).__setstate__(state)

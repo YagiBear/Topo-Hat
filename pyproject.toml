@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "itm-pybind"
-version = "0.2.0"
+version = "0.3.0"
 description = "Python bindings for NTIA ITS Irregular Terrain Model (ITM) C++"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -38,7 +38,7 @@ cmake.version = ">=3.20"
 wheel.packages = ["src/itm_pybind"]
 build.verbose = false
 wheel.license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "third_party/itm/LICENSE.md"]
-sdist.exclude = ["third_party/itm/dotnet/**", "docs/**", ".github/**"]
+sdist.exclude = ["third_party/itm/dotnet/**", "docs/**", "benchmarks/**", ".github/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -63,4 +63,35 @@ int resolve_threads(int requested);
 // has loss NaN, warnings 0, mode 0 and its code in errors. The caller has validated offsets. Does not touch Python.
 void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int threads, const BatchOutput &out);
 
+struct Grid {
+  const float *elev; // rows x cols, row-major
+  std::int64_t rows, cols; // both >= 2
+  double origin_x, origin_y; // centre of pixel [0, 0]
+  double pixel_dx, pixel_dy; // pixel_dx > 0; pixel_dy != 0, negative when north-up
+};
+
+// Bilinear height in metres at (x, y). Returns false when the point is outside the rectangle spanned by the
+// outer pixel centres (or not finite), or when any of the four corner pixels is NaN, even with zero weight.
+bool sample_height(const Grid &g, double x, double y, double &z);
+
+struct SweepInput {
+  Grid grid;
+  const double *tx_x, *tx_y;
+  std::int64_t n_tx;
+  const double *rx_x, *rx_y;
+  std::int64_t n_rx;
+  bool pairs; // false: every transmitter to every receiver; true: transmitter i to receiver i
+  double step_m;
+  const double *tx_heights; // one per transmitter ("all") or per path ("pairs"); nullptr means "use the scalar"
+  double tx_height_scalar;
+  const double *rx_heights; // one per receiver ("all") or per path ("pairs"); nullptr means "use the scalar"
+  double rx_height_scalar;
+};
+
+// n = pairs ? n_tx : n_tx * n_rx paths; the output arrays have n entries in C order (path t * n_rx + r for "all").
+// Per path, first failure wins: 2001 (plane distance under 1 m), 1000, 1001, 2000 (an end point outside the grid,
+// then any sample outside it or on a NaN corner), then p2p_cr_path. A failed path has loss NaN, warnings 0, mode 0.
+// threads is an already-resolved count. Does not touch Python.
+void p2p_cr_sweep(const SweepInput &in, const RadioParams &rp, int threads, const BatchOutput &out);
+
 } // namespace topohat

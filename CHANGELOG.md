@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+### Added
+
+- `itm_sweep`: predicts every path between transmitters and receivers over a 2-D elevation array. It cuts each terrain profile out of the array inside the call and runs the model on several threads, with the GIL released. It returns a `BatchResult`. Pairings: every transmitter to every receiver, or transmitter `i` to receiver `i`.
+- `itm_sweep` returns code 2000 (`ERROR__TERRAIN_MISSING`) for a path with no terrain: an end point or a sample outside the array, or a sample with a NaN among the four pixel centres around it.
+- `P2PResult` can be pickled.
+
+### Changed
+
+- `error_meaning(2001)` now says the path is too short: the distance is not a finite number greater than zero (single and batch calls), or under 1 m (sweep).
+- The benchmark timing file moved to `benchmarks/itm_pybind_synthetic_timing.csv`. The new `benchmarks/sweep_timing.csv` holds the sweep timings.
+- The README has a section on `itm_sweep`, and its error table and performance section are updated.
+
+### Fixed
+
+- The docstrings now name `TypeError` and code 2004.
+- The argument order of `itm_p2p_batch` in the type stub now matches the function.
+- The README wording about the glibc version of the wheels.
+
+Results of the existing calls for the same valid inputs are unchanged from 0.2.0.
+
 ## 0.2.0 (2026-12-04)
 
 ### Added

@@ -58,6 +58,7 @@ from itm_pybind._native import (
     itm_p2p_ex,
     itm_p2p_loss_db,
     itm_p2p_tls_loss_db,
+    itm_sweep,
     mode_name,
     warning_names,
 )
@@ -73,6 +74,7 @@ __all__ = [
     "ItmError",
     "BatchResult",
     "itm_p2p_batch",
+    "itm_sweep",
     "itm_p2p_ex",
     "P2PResult",
     "itm_p2p_loss_db",
