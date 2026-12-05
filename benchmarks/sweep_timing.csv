@@ -1,0 +1,5 @@
+date,call,threads,paths,elapsed_s,us_per_path,load_1m,cpu_model,notes
+2026-12-05,numpy_sampling+itm_p2p_batch,1,785348,41.3599,52.664,6.55,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
+2026-12-05,numpy_sampling+itm_p2p_batch,8,785348,35.6877,45.442,9.83,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
+2026-12-05,itm_sweep,1,785348,7.7061,9.812,10.34,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
+2026-12-05,itm_sweep,8,785348,1.4232,1.812,10.47,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
