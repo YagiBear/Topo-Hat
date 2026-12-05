@@ -84,14 +84,16 @@ def test_matches_reference_south_up():
 
 
 def test_matches_reference_with_rectangular_pixels():
-    elev = fractal_grid(257, 257, SEED)
+    rows, cols = 257, 193
+    elev = fractal_grid(rows, cols, SEED)
     elev[100:110, 120:130] = np.nan
-    ox, oy = 0.0, 256 * 30.0
+    w, h = (cols - 1) * 20.0, (rows - 1) * 30.0
+    ox, oy = 0.0, h
     rng = np.random.default_rng(SEED)
-    tx_x = rng.uniform(0, 256 * 20.0, 3)
-    tx_y = rng.uniform(0, 256 * 30.0, 3)
-    rx_x = rng.uniform(-100, 256 * 20.0 + 100, 600)
-    rx_y = rng.uniform(-100, 256 * 30.0 + 100, 600)
+    tx_x = rng.uniform(0, w, 3)
+    tx_y = rng.uniform(0, h, 3)
+    rx_x = rng.uniform(-100, w + 100, 600)
+    rx_y = rng.uniform(-100, h + 100, 600)
     ok, _ = _compare("rectangular", elev, ox, oy, 20.0, -30.0, tx_x, tx_y, rx_x, rx_y, 25.0)
     assert (~ok).any()
 
