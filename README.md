@@ -174,7 +174,7 @@ print(np.count_nonzero(result.errors), result.errors.max())  # 1 2001: the zero-
 
 The grid:
 
-- `elevation` is a 2-D array in metres, at least 2 x 2. It is rounded to float32, so heights are stored to about 0.01 m at a few hundred metres. NaN means missing terrain. Infinity (or a value too large for float32) raises `ValueError`.
+- `elevation` is a 2-D array in metres, at least 2 x 2. It is rounded to float32, which keeps heights to within 0.0005 m up to 8,000 m. NaN means missing terrain. Infinity (or a value too large for float32) raises `ValueError`.
 - `elevation[row, col]` has its centre at `x = origin_x + col * pixel_dx`, `y = origin_y + row * pixel_dy`. So `(origin_x, origin_y)` is the centre of pixel `[0, 0]`. `pixel_dx` must be greater than zero. `pixel_dy` is any non-zero number: make it negative when row 0 is the north edge.
 - All coordinates are metres on one flat plane. The package does no map projection: give it coordinates in a local metric plane.
 - Heights are bilinear between pixel centres. A point outside the rectangle of the outer pixel centres has no terrain. A sample also has no terrain when any of the four pixel centres around it is NaN, even one that adds nothing to its height.
