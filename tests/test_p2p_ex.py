@@ -149,7 +149,25 @@ def test_p2p_result_pickles():
         assert repr(clone) == repr(r)
 
 
-def test_p2p_result_rejects_bad_state():
+def _state_with(index, value):
+    state = list(ex(ridge(), 10.0).__getstate__())
+    state[index] = value
+    return tuple(state)
+
+
+@pytest.mark.parametrize(
+    "state,exc,message",
+    [
+        ((1.0, 2), ValueError, "tuple of 10 items"),
+        (_state_with(2, 4), ValueError, "mode outside 0 to 3"),
+        (_state_with(2, 2**40), TypeError, "wrong type or out of range"),
+        (_state_with(2, -1), TypeError, "wrong type or out of range"),
+        (_state_with(1, -1), TypeError, "wrong type or out of range"),
+        (_state_with(3, 2**40), TypeError, "wrong type or out of range"),
+        (_state_with(0, "loud"), TypeError, "wrong type or out of range"),
+    ],
+)
+def test_p2p_result_rejects_bad_state(state, exc, message):
     r = ex(ridge(), 10.0)
-    with pytest.raises((ValueError, TypeError)):
-        type(r).__new__(type(r)).__setstate__((1.0, 2))
+    with pytest.raises(exc, match=message):
+        type(r).__new__(type(r)).__setstate__(state)

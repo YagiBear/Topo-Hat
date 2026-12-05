@@ -3,6 +3,7 @@ import pytest
 
 import itm_pybind
 from itm_pybind import (
+    ERROR__PATH_TOO_SHORT,
     ERROR__RX_TERMINAL_HEIGHT,
     ERROR__TERRAIN_MISSING,
     ERROR__TX_TERMINAL_HEIGHT,
@@ -60,7 +61,12 @@ BAD = [
     ("elevation 1 column", dict(elevation=np.zeros((5, 1), dtype=np.float32)), ValueError),
     ("elevation +inf", dict(elevation=np.where(np.arange(9).reshape(3, 3) == 4, np.inf, 1.0)), ValueError),
     ("elevation -inf", dict(elevation=np.where(np.arange(9).reshape(3, 3) == 4, -np.inf, 1.0)), ValueError),
-    ("elevation beyond float32", dict(elevation=np.full((3, 3), 1e300)), ValueError),
+    pytest.param(
+        "elevation beyond float32",
+        dict(elevation=np.full((3, 3), 1e300)),
+        ValueError,
+        marks=pytest.mark.filterwarnings("ignore:overflow encountered in cast:RuntimeWarning"),
+    ),
     ("elevation text", dict(elevation="abc"), TypeError),
     ("origin_x nan", dict(origin_x=float("nan")), ValueError),
     ("origin_x inf", dict(origin_x=float("inf")), ValueError),
@@ -109,11 +115,40 @@ BAD = [
 ]
 
 
-@pytest.mark.filterwarnings("ignore:overflow encountered in cast:RuntimeWarning")
-@pytest.mark.parametrize("rule,over,exc", BAD, ids=[b[0] for b in BAD])
+@pytest.mark.parametrize(
+    "rule,over,exc",
+    BAD,
+    ids=[b.values[0] if hasattr(b, "values") else b[0] for b in BAD],
+)
 def test_each_bad_argument_raises_before_work(rule, over, exc):
     with pytest.raises(exc):
         itm_sweep(**args(**over))
+
+
+def test_a_two_by_two_array_works():
+    # pixel centres at x = 0, 100 and y = 100, 0; whole-metre coordinates on the four centres and the middle
+    elev = np.array([[100.0, 110.0], [120.0, 130.0]], dtype=np.float32)
+    r = itm_sweep(
+        elevation=elev,
+        origin_x=0.0,
+        origin_y=100.0,
+        pixel_dx=100.0,
+        pixel_dy=-100.0,
+        tx_x=np.array([0.0]),
+        tx_y=np.array([0.0]),
+        rx_x=np.array([0.0, 100.0, 0.0, 100.0, 50.0]),
+        rx_y=np.array([100.0, 100.0, 0.0, 0.0, 50.0]),
+        step_m=10.0,
+        tx_height_m=30.0,
+        rx_height_m=2.0,
+        freq_mhz=450.0,
+        polarization=1,
+        climate=5,
+        threads=1,
+    )
+    # the receiver on the transmitter's own centre is a zero-length path; the other four are valid
+    assert r.errors.tolist() == [[0, 0, ERROR__PATH_TOO_SHORT, 0, 0]]
+    assert np.isfinite(r.loss_db[0, [0, 1, 3, 4]]).all()
 
 
 def test_per_path_heights_have_the_length_of_their_own_side():

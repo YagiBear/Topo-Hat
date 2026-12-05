@@ -688,16 +688,22 @@ PYBIND11_MODULE(_native, m) {
           [](py::tuple t) {
             if (t.size() != 10) throw py::value_error("P2PResult state must be a tuple of 10 items");
             topohat::PathResult r;
-            r.loss_db = t[0].cast<double>();
-            r.warnings = t[1].cast<std::uint32_t>();
-            r.mode = static_cast<std::uint8_t>(t[2].cast<unsigned int>());
-            r.error = t[3].cast<std::int32_t>();
-            r.d_hzn_tx_m = t[4].cast<double>();
-            r.d_hzn_rx_m = t[5].cast<double>();
-            r.theta_hzn_tx = t[6].cast<double>();
-            r.theta_hzn_rx = t[7].cast<double>();
-            r.delta_h_m = t[8].cast<double>();
-            r.free_space_loss_db = t[9].cast<double>();
+            try {
+              r.loss_db = t[0].cast<double>();
+              r.warnings = t[1].cast<std::uint32_t>();
+              const unsigned int mode = t[2].cast<unsigned int>();
+              if (mode > 3u) throw py::value_error("P2PResult state has a mode outside 0 to 3");
+              r.mode = static_cast<std::uint8_t>(mode);
+              r.error = t[3].cast<std::int32_t>();
+              r.d_hzn_tx_m = t[4].cast<double>();
+              r.d_hzn_rx_m = t[5].cast<double>();
+              r.theta_hzn_tx = t[6].cast<double>();
+              r.theta_hzn_rx = t[7].cast<double>();
+              r.delta_h_m = t[8].cast<double>();
+              r.free_space_loss_db = t[9].cast<double>();
+            } catch (const py::cast_error &) {
+              throw py::type_error("P2PResult state has an item of the wrong type or out of range");
+            }
             return r;
           }))
       .def("__repr__", [](const topohat::PathResult &r) {

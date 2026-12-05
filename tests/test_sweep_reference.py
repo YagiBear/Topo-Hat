@@ -76,7 +76,6 @@ def test_matches_reference_south_up():
     ext = 256 * 30.0
     tx_x, tx_y = _points(rng, 3, 0, ext)
     rx_x, rx_y = _points(rng, 600, -200, ext + 200)
-    _compare("south-up", elev, ox, oy, d, d, tx_x, tx_y, rx_x, rx_y, 30.0)
     # the same ground points on the north-up copy give the same losses
     _, a = _compare("north", north, 0.0, ext, d, -d, tx_x, tx_y, rx_x, rx_y, 30.0)
     _, b = _compare("south", elev, ox, oy, d, d, tx_x, tx_y, rx_x, rx_y, 30.0)

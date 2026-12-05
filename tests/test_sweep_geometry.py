@@ -19,8 +19,8 @@ def test_wall_south_of_the_site_shadows_the_south():
     assert (r.errors == 0).all()
     loss = r.loss_db[0]
     margin = loss[:4] - loss[4:]
-    # close behind an obstacle, inside the smooth-earth line-of-sight range, the model's
-    # line-of-sight attenuation weights the obstruction less, so the nearest receiver gets a lower bar
+    # measured margins: about 10.3 dB at 2 km and 39.7 / 39.8 / 38.5 dB at 3 / 4 / 5 km, with every
+    # path reported as line of sight; the nearest receiver has a 5 dB bar and the others 20 dB
     assert margin[0] >= 5.0, margin
     assert (margin[1:] >= 20.0).all(), margin
     ref = reference_sweep(elev, ox, oy, d, -d, [0.0], [0.0], rx_x, rx_y, step_m=30.0, **BASE)
@@ -41,7 +41,7 @@ def test_orientation_cannot_hide_a_flip():
     a = itm_sweep(north_up, ox, oy, d, -d, [0.0], [0.0], px, py, step_m=30.0, **BASE)
     b = itm_sweep(south_up, ox, -5100.0, d, d, [0.0], [0.0], px, py, step_m=30.0, **BASE)
     assert np.array_equal(a.errors, b.errors)
-    assert np.allclose(a.loss_db, b.loss_db, atol=0.01, equal_nan=True)
+    assert np.allclose(a.loss_db, b.loss_db, rtol=0, atol=0.01, equal_nan=True)
     # behind the hill (north-east, on the line from the site) against the mirror points south-west
     t = np.array([3000.0, 3500.0, 4000.0, 4500.0, 5000.0]) / np.sqrt(2.0)
     for elev, oy_, dy in ((north_up, oy, -d), (south_up, -5100.0, d)):

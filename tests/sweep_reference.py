@@ -88,7 +88,7 @@ def reference_sweep(elev, origin_x, origin_y, pixel_dx, pixel_dy, tx_x, tx_y, rx
     good, profiles, dists = [], [], []
     for p in range(n):
         x0, y0, x1, y1 = tx_x[ti[p]], tx_y[ti[p]], rx_x[ri[p]], rx_y[ri[p]]
-        if math.hypot(x1 - x0, y1 - y0) < 1.0:
+        if float(np.hypot(x1 - x0, y1 - y0)) < 1.0:
             errors[p] = itm_pybind.ERROR__PATH_TOO_SHORT
         elif _bad_height(txh[p]):
             errors[p] = itm_pybind.ERROR__TX_TERMINAL_HEIGHT
