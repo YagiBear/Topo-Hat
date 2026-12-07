@@ -668,6 +668,13 @@ Array parse_grid_layer(const py::object &obj, const char *name, const SweepGeome
 }
 
 using DoubleGrid = py::array_t<double, py::array::c_style | py::array::forcecast>;
+using UInt8Grid = py::array_t<std::uint8_t, py::array::c_style>;
+
+// True when the object is a numpy array whose dtype is exactly uint8.
+bool is_uint8_array(const py::object &obj) {
+  return !obj.is_none() && py::isinstance<py::array>(obj) &&
+         py::array::ensure(obj).dtype().is(py::dtype::of<std::uint8_t>());
+}
 
 py::object p1812_sweep_impl(const py::object &elevation_obj, double origin_x, double origin_y, double pixel_dx,
                             double pixel_dy, const py::object &tx_x_obj, const py::object &tx_y_obj,
@@ -684,7 +691,10 @@ py::object p1812_sweep_impl(const py::object &elevation_obj, double origin_x, do
                               1.0, "[1, 3000] meters");
   // Unlike elevation, an infinite clutter height is not refused here: the paths that sample it get 2006.
   const FloatGrid clutter = parse_grid_layer<FloatGrid>(clutter_obj, "clutter_height", g);
-  const DoubleGrid zone_in = parse_grid_layer<DoubleGrid>(zone_obj, "zone", g);
+  // A uint8 zone array is normalised straight from its own data; any other dtype goes through a float64 copy.
+  const bool zone_is_u8 = is_uint8_array(zone_obj);
+  const UInt8Grid zone_u8 = zone_is_u8 ? parse_grid_layer<UInt8Grid>(zone_obj, "zone", g) : UInt8Grid();
+  const DoubleGrid zone_in = zone_is_u8 ? DoubleGrid() : parse_grid_layer<DoubleGrid>(zone_obj, "zone", g);
   require_p1812_scalars(freq_ghz, p_pct, pl_pct, sigma_l_db, dn, n0, phi_path_deg, dct_km, dcr_km);
   if (polarization != 0 && polarization != 1) {
     throw py::value_error("polarization must be 0 (horizontal) or 1 (vertical)");
@@ -694,7 +704,14 @@ py::object p1812_sweep_impl(const py::object &elevation_obj, double origin_x, do
 
   // The zone buffer the core reads: 1, 3 and 4 stay, NaN is "missing", everything else is "invalid".
   std::vector<std::uint8_t> zone;
-  if (zone_in.size() > 0) {
+  if (zone_is_u8) {
+    zone.resize(static_cast<std::size_t>(zone_u8.size()));
+    const std::uint8_t *zp = zone_u8.data();
+    for (std::size_t i = 0; i < zone.size(); ++i) {
+      const std::uint8_t v = zp[i];
+      zone[i] = (v == 1 || v == 3 || v == 4) ? v : topohat::kZoneInvalid;
+    }
+  } else if (zone_in.size() > 0) {
     zone.resize(static_cast<std::size_t>(zone_in.size()));
     const double *zp = zone_in.data();
     for (std::size_t i = 0; i < zone.size(); ++i) {
@@ -1070,7 +1087,7 @@ PYBIND11_MODULE(_native, m) {
       "over sea. pl_pct is in [1, 99]. dct_km and dcr_km are the distances over land from the transmitter and from\n"
       "the receiver to the coast along the path, in km (default 500; a terminal over sea counts as 0).\n"
       "Returns a P1812Result. Raises ValueError or TypeError for a bad argument and ItmError (code 2004) when the\n"
-      "loss is not a finite number. Not included: building entry loss and the alternative method of Attachment 4.\n"
+      "loss is not a finite number. Not included: building entry loss and the alternative method of Attachment 3.\n"
       "The surface-height method needs no extra argument: pass surface height minus terrain height as r_m.",
       py::kw_only(), py::arg("d_km"), py::arg("h_m"), py::arg("r_m") = py::none(), py::arg("zone") = py::none(),
       py::arg("freq_ghz"), py::arg("p_pct"), py::arg("tx_height_m"), py::arg("rx_height_m"), py::arg("polarization"),
@@ -1094,8 +1111,8 @@ PYBIND11_MODULE(_native, m) {
       "a path always has at least 2 steps (3 samples). Elevation is bilinear between pixel centres.\n"
       "clutter_height (representative clutter height, m, rounded to float32) and zone must have the shape of\n"
       "elevation; None means no clutter and all inland. Zone holds 1 (sea), 3 (coastal land) or 4 (inland); NaN\n"
-      "means missing and any other value is invalid. Any numeric zone array is accepted; it is converted through a\n"
-      "temporary float64 copy (8 bytes per pixel). Clutter height and zone are read from the pixel nearest to each\n"
+      "means missing and any other value is invalid. Any numeric zone array is accepted; a uint8 array is read\n"
+      "as it is, any other dtype is converted through a temporary float64 copy (8 bytes per pixel). Clutter height and zone are read from the pixel nearest to each\n"
       "sample (halves round away from zero); a clutter height must be in [0, 100] m.\n"
       "tx_height_m and rx_height_m (m above ground, in [1, 3000]) are one number, or one value per transmitter or\n"
       "receiver (per path for \"pairs\"). freq_ghz is in GHz, p_pct in [1, 50]; polarization is 0 (horizontal) or 1\n"

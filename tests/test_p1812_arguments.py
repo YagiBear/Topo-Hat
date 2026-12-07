@@ -128,3 +128,10 @@ def test_r_and_zone_default_to_zero_and_inland():
     for attr in ("lb_db", "lbfs_db", "ld50_db", "lbulla_db", "lbulls_db", "ldsph_db", "lba_db", "lbs_db", "theta_mrad"):
         assert getattr(default, attr) == getattr(explicit, attr)
     assert default.path_type == explicit.path_type
+
+
+@pytest.mark.parametrize("bad", [2, -1])
+def test_polarization_must_be_0_or_1(bad):
+    with pytest.raises(ValueError) as exc:
+        _call(polarization=bad)
+    assert "polarization must be 0 (horizontal) or 1 (vertical)" in str(exc.value)

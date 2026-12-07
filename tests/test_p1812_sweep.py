@@ -285,3 +285,42 @@ def test_gil_released():
         results = list(ex.map(lambda _: _sweep(elev, tx, rx, clutter_height=clutter, zone=zone, threads=1), range(8)))
     for r in results:
         assert _same(r, want)
+
+
+def test_uint8_zone_equals_float64_zone():
+    elev, clutter, zone, tx, rx = _case(n_tx=3, n_rx=20)
+    a = _sweep(elev, tx, rx, clutter_height=clutter, zone=zone)
+    b = _sweep(elev, tx, rx, clutter_height=clutter, zone=zone.astype(np.float64))
+    assert (a.errors == 0).all()
+    assert _same(a, b)
+
+
+def test_uint8_zone_with_2_and_255_gives_2005_only_on_those_paths():
+    elev = np.full((50, 50), 100.0, dtype=np.float32)
+    zone8 = np.full((50, 50), 4, dtype=np.uint8)
+    zone8[0, 20], zone8[1, 20] = 255, 2
+    zone64 = zone8.astype(np.float64)
+    tx = np.array([[30.0 * 20] * 3, [30.0 * 49, 30.0 * 48, 30.0 * 10]])
+    rx = np.array([[30.0 * 20] * 3, [30.0 * 40, 30.0 * 35, 30.0 * 5]])
+    a = _sweep(elev, tx, rx, zone=zone8, pairing="pairs")
+    b = _sweep(elev, tx, rx, zone=zone64, pairing="pairs")
+    assert list(a.errors) == [2005, 2005, 0]
+    assert _same(a, b)
+
+
+@pytest.mark.parametrize("kind", ["sliced", "fortran", "reversed"])
+def test_non_contiguous_uint8_zone_equals_contiguous_copy(kind):
+    elev, clutter, zone, tx, rx = _case(n_tx=3, n_rx=20)
+    if kind == "sliced":
+        big = np.full((200, 400), 2, dtype=np.uint8)
+        big[:, ::2] = zone
+        view = big[:, ::2]
+    elif kind == "fortran":
+        view = np.asfortranarray(zone)
+    else:
+        view = np.ascontiguousarray(zone[::-1, ::-1])[::-1, ::-1]
+    assert not view.flags.c_contiguous
+    a = _sweep(elev, tx, rx, clutter_height=clutter, zone=view)
+    b = _sweep(elev, tx, rx, clutter_height=clutter, zone=np.ascontiguousarray(view))
+    assert _same(a, b)
+    assert (a.errors == 0).all()
