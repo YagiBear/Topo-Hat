@@ -28,7 +28,7 @@ double inv_cum_norm(double x) {
 }
 
 // Length of the sub-paths whose zone is selected (zone 1: sea; 3 and 4: land; 4: inland), longest or total.
-// Each sub-path is extended by half a sample at either end (Table 1 of the zone definitions).
+// Each sub-path is extended by half a sample at either end (§ 3.3).
 template <typename Select>
 double length_of(const double *d, std::ptrdiff_t n, Select sel, bool longest) {
   double total = 0.0;
@@ -50,7 +50,7 @@ double length_of(const double *d, std::ptrdiff_t n, Select sel, bool longest) {
   return total;
 }
 
-// Time percentage beta0 for which anomalous propagation is present (eq. 2-4).
+// Time percentage beta0 for which anomalous propagation is present (eq. 2-5).
 double beta0(double phi, double dtm, double dlm) {
   const double tau = 1 - std::exp(-(4.12e-4 * std::pow(dlm, 2.41)));
   const double mu1 = std::min(
@@ -132,7 +132,7 @@ double se_ft(double epsr, double sigma, double d, double hte, double hre, double
   return -fx - gain(yt) - gain(yr);
 }
 
-// First-term loss for the sea fraction omega (eq. 26-28).
+// First-term loss for the sea fraction omega (eq. 28).
 double se_ft_mixed(double d, double hte, double hre, double adft, double f, double omega, int pol) {
   return omega * se_ft(80, 5, d, hte, hre, adft, f, pol) + (1 - omega) * se_ft(22, 0.003, d, hte, hre, adft, f, pol);
 }

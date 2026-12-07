@@ -58,7 +58,7 @@ def _length_of(d, mask, longest):
 
 
 def beta0(phi, dtm, dlm):
-    """Time percentage beta0 for which anomalous propagation is present (eq. 2-4)."""
+    """Time percentage beta0 for which anomalous propagation is present (eq. 2-5)."""
     tau = 1 - math.exp(-(4.12e-4 * dlm**2.41))
     mu1 = min((10 ** (-dtm / (16 - 6.6 * tau)) + 10 ** (-5 * (0.496 + 0.354 * tau))) ** 0.2, 1.0)
     if abs(phi) <= 70:
@@ -123,7 +123,7 @@ def _first_term(epsr, sigma, d, hte, hre, adft, f):
 
 
 def _first_term_mixed(d, hte, hre, adft, f, omega):
-    """First-term loss for the sea fraction omega (eq. 26-28)."""
+    """First-term loss for the sea fraction omega (eq. 28)."""
     return omega * _first_term(80, 5, d, hte, hre, adft, f) + (1 - omega) * _first_term(
         22, 0.003, d, hte, hre, adft, f
     )
@@ -265,6 +265,9 @@ def bt_loss(f_ghz, p, d, h, R, zone, htg, hrg, pol_1h_2v, dn, n0, phi_deg,
     Returns a dict with Lb, Lbfs, Ld50, Lbulla, Lbulls, Ldsph, Lba, Lbs, path_type
     (1 line of sight, 2 transhorizon) and theta (mrad). Ld50 and Ldsph are those of the
     requested polarisation.
+
+    sigma_l is the location standard deviation supplied by the caller and is used as it is
+    (no height factor is applied here).
     """
     f = f_ghz
     d = np.asarray(d, float)

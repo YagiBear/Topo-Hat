@@ -197,7 +197,7 @@ Implements Recommendation ITU-R P.1812-8 (09/2025). Developed against, but not d
 
 P.1812 is a second model, beside ITM. It predicts the basic transmission loss Lb, in dB, of a terrestrial point-to-area path from 30 MHz to 6 GHz. The result is the loss that is not exceeded for `p_pct` percent of the time and `pl_pct` percent of the locations. The two calls mirror the ITM calls: `p1812_bt_loss` takes one profile, like `itm_p2p_ex`, and `p1812_sweep` takes an elevation array, like `itm_sweep`.
 
-Not included: building entry loss, the alternative method of Attachment 4 of the Recommendation, and conversion to field strength.
+Not included: building entry loss, the alternative method of Attachment 3 of the Recommendation, and conversion to field strength.
 
 ### One profile: `p1812_bt_loss`
 
@@ -287,11 +287,15 @@ print(np.count_nonzero(result.errors), result.errors.max())  # 1 2001: the zero-
 
 - A path is sampled every `step_m` metres, in at least 2 intervals (3 samples). Elevation is bilinear between pixel centres. The clutter height and the zone come from the pixel nearest to each sample.
 - `clutter_height` and `zone` must have the same shape as `elevation`. `None` means no clutter and all inland. Only the pixels that a path samples matter.
-- `zone` may be any numeric array. It is converted through a temporary float64 copy (8 bytes per pixel) before it is narrowed. Values 1, 3 and 4 are kept, NaN means missing (code 2000), and any other value is invalid (code 2005).
+- `zone` may be any numeric array. A uint8 array is read as it is, with no copy. Any other dtype is converted through a temporary float64 copy (8 bytes per pixel) before it is narrowed. Values 1, 3 and 4 are kept, NaN means missing (code 2000), and any other value is invalid (code 2005).
 - `dn`, `n0` and `phi_path_deg` are single values for the whole call. Pass the values for the middle of your area. `pl_pct`, `sigma_l_db`, `dct_km` and `dcr_km` are single values too.
 - `tx_height_m` and `rx_height_m` must be in 1 to 3000 m. A bad element of a height array fails only its own path, with code 1000 or 1001.
 - In the result, `loss_db` is Lb, `mode` holds the path type (1 line of sight, 2 transhorizon) and `warnings` is 0.
-- A bad path does not raise. Its loss is NaN and its code is in `errors`. Always check `errors` before you use `loss_db`. The codes are 2000, 2001, 1000, 1001, 2004, and these two: 2005 `ERROR__INVALID_ZONE` (a zone value on the path is not 1, 3 or 4) and 2006 `ERROR__INVALID_CLUTTER_HEIGHT` (a clutter height on the path is negative or above 100 m). A NaN clutter height or zone gives 2000.
+- A bad path does not raise. Its loss is NaN and its code is in `errors`. Always check `errors` before you use `loss_db`. The codes are:
+  - 2000, 2001, 1000, 1001 and 2004, as for the other sweeps.
+  - 2005 `ERROR__INVALID_ZONE`: a zone value on the path is not 1, 3 or 4.
+  - 2006 `ERROR__INVALID_CLUTTER_HEIGHT`: a clutter height on the path is negative or above 100 m.
+  A NaN clutter height or zone gives 2000.
 
 ## Errors and warnings
 
@@ -330,8 +334,8 @@ Codes 1000 to 1022 are NTIA's (there is no 1015). `itm_p2p_ex` raises them as `I
 | 2002 | `ERROR__NON_FINITE_ELEVATION` | The profile holds a value that is not a finite number |
 | 2003 | `ERROR__PROFILE_TOO_SHORT` | The profile has fewer than 2 samples |
 | 2004 | `ERROR__NON_FINITE_RESULT` | The model reported success but the loss is not a finite number. A guard: `itm_p2p_ex` and `p1812_bt_loss` would raise it as `ItmError`; a batch or a sweep reports it in `errors` |
-| 2005 | `ERROR__INVALID_ZONE` | Returned by `p1812_sweep` only: A zone value is not 1 (sea), 3 (coastal land) or 4 (inland) |
-| 2006 | `ERROR__INVALID_CLUTTER_HEIGHT` | Returned by `p1812_sweep` only: A clutter height is negative or above 100 m |
+| 2005 | `ERROR__INVALID_ZONE` | A zone value is not 1 (sea), 3 (coastal land) or 4 (inland). Returned by `p1812_sweep` only. |
+| 2006 | `ERROR__INVALID_CLUTTER_HEIGHT` | A clutter height is negative or above 100 m. Returned by `p1812_sweep` only. |
 
 ## Predictions are estimates
 
