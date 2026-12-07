@@ -2,7 +2,7 @@
 
 Python bindings for two radio path loss models: the [NTIA Irregular Terrain Model (ITM)](https://github.com/NTIA/itm), from the US National Telecommunications and Information Administration, and Recommendation ITU-R P.1812-8. The extension releases the GIL while it computes, so threaded callers scale across cores, and it can predict many paths in one call.
 
-The package does one job: it turns a terrain profile and radio settings into a basic transmission loss in dB. It does not read terrain files, project maps, model buildings, apply thresholds, use antenna patterns, or implement any other propagation model. The ITM calls do not model clutter; the P.1812-8 calls take clutter heights from you. You supply the profile.
+The package does one job: it turns a terrain profile and radio settings into a basic transmission loss in dB. It does not read terrain files, project maps, model buildings, apply thresholds, use antenna patterns, or implement any propagation model other than these two. The ITM calls do not model clutter; the P.1812-8 calls take clutter heights from you. You supply the profile.
 
 ## Install
 
@@ -141,7 +141,7 @@ print(error_name(int(result.errors[2])))  # ERROR__PROFILE_TOO_SHORT
   | `mode` | uint8 | Propagation mode; 0 for a failed path |
   | `errors` | int32 | 0 for a good path, otherwise an error code (see below) |
 
-- A bad path does not raise. It gets NaN loss, warnings 0, mode 0 and a non-zero code in `errors`, and the other paths are unaffected. `errors` holds 0 for a good path, NTIA's code (1000 to 1022; there is no 1015), or one of this package's codes 2000 to 2004 (2000 only from the sweeps). Always check `errors` before you use `loss_db`.
+- A bad path does not raise. It gets NaN loss, warnings 0, mode 0 and a non-zero code in `errors`, and the other paths are unaffected. `errors` holds 0 for a good path, NTIA's code (1000 to 1022; there is no 1015), or one of this package's codes 2000 to 2006. Code 2000 comes only from the sweeps, and codes 2005 and 2006 only from `p1812_sweep`. Always check `errors` before you use `loss_db`.
 - Everything shared by the whole batch is checked before any path runs, and a bad value raises `ValueError`, or `TypeError` when a value cannot be read as numbers. That covers the radio arguments (`freq_mhz`, `polarization`, `climate`, `eps`, `sgm`, `ens0`, `mdvar`), the percentages, `threads`, the shape and dtype of `profiles`, `offsets` and `distances_km`, the offsets themselves, and a single-number height.
 - `threads=0` (the default) uses the number of cores the machine reports, at most 8. That number ignores CPU affinity and container limits, so pass an explicit `threads` inside a container with a CPU quota. An explicit count is capped at 64, and a negative count raises. Threads are started for the call and joined before it returns; nothing keeps running afterwards. A batch of 32 paths or fewer runs on the calling thread. The GIL is released while the paths compute.
 
