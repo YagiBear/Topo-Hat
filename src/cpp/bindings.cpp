@@ -322,11 +322,32 @@ HeightArg parse_height(const py::object &obj, py::ssize_t n, const char *name, c
   return h;
 }
 
-// One P.1812-8 profile. Structural checks only: numeric 1-D arrays of one length (>= 3), finite values, zones 1/3/4.
+// A NaN fails the range test, so it gets the same message.
+void require_in_range(double v, double lo, double hi, const char *name, const char *text) {
+  if (!(v >= lo && v <= hi)) throw py::value_error(std::string(name) + " must be in " + text);
+}
+
+void require_coastal_distance(double v, const char *name) {
+  if (!(std::isfinite(v) && v >= 0.0)) throw py::value_error(std::string(name) + " must be finite and >= 0");
+}
+
+// One P.1812-8 profile: scalar ranges, numeric 1-D arrays of one length (>= 3), distances from 0 and increasing,
+// clutter heights in [0, 100], zones 1/3/4.
 topohat::P1812Out p1812_bt_loss_impl(const py::object &d_obj, const py::object &h_obj, const py::object &r_obj,
                                      const py::object &zone_obj, double freq_ghz, double p_pct, double tx_height_m,
                                      double rx_height_m, int polarization, double dn, double n0, double phi_path_deg,
                                      double pl_pct, double sigma_l_db, double dct_km, double dcr_km) {
+  require_in_range(freq_ghz, 0.03, 6.0, "freq_ghz", "[0.03, 6]");
+  require_in_range(p_pct, 1.0, 50.0, "p_pct", "[1, 50]");
+  require_in_range(pl_pct, 1.0, 99.0, "pl_pct", "[1, 99]");
+  require_in_range(sigma_l_db, 0.0, 30.0, "sigma_l_db", "[0, 30]");
+  require_in_range(dn, 0.0, 156.9, "dn", "[0, 156.9]");
+  require_in_range(n0, 200.0, 450.0, "n0", "[200, 450]");
+  require_in_range(phi_path_deg, -90.0, 90.0, "phi_path_deg", "[-90, 90]");
+  require_in_range(tx_height_m, 1.0, 3000.0, "tx_height_m", "[1, 3000] meters");
+  require_in_range(rx_height_m, 1.0, 3000.0, "rx_height_m", "[1, 3000] meters");
+  require_coastal_distance(dct_km, "dct_km");
+  require_coastal_distance(dcr_km, "dcr_km");
   auto as_array = [](const py::object &obj, const char *name) {
     reject_non_numeric(obj, name);
     ProfileArray a = ProfileArray::ensure(obj);
@@ -355,7 +376,13 @@ topohat::P1812Out p1812_bt_loss_impl(const py::object &d_obj, const py::object &
   for (py::ssize_t i = 0; i < n; ++i) {
     if (!std::isfinite(d.data()[i])) throw py::value_error("d_km contains non-finite values");
     if (!std::isfinite(h.data()[i])) throw py::value_error("h_m contains non-finite values");
-    if (r.size() > 0 && !std::isfinite(r.data()[i])) throw py::value_error("r_m values must be finite");
+    if (r.size() > 0 && !(r.data()[i] >= 0.0 && r.data()[i] <= 100.0)) {
+      throw py::value_error("r_m values must be in [0, 100]");
+    }
+  }
+  if (d.data()[0] != 0.0) throw py::value_error("d_km must start at 0 and increase");
+  for (py::ssize_t i = 1; i < n; ++i) {
+    if (!(d.data()[i] > d.data()[i - 1])) throw py::value_error("d_km must start at 0 and increase");
   }
   std::vector<std::uint8_t> zone_buf;
   if (z.size() > 0) {
@@ -870,7 +897,7 @@ PYBIND11_MODULE(_native, m) {
           },
           [](py::tuple t) {
             if (t.size() != 10) throw py::value_error("P1812Result state must be a tuple of 10 items");
-            topohat::P1812Out r;
+            topohat::P1812Out r{};
             try {
               r.lb = t[0].cast<double>();
               r.lbfs = t[1].cast<double>();

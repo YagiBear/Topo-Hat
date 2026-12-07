@@ -120,7 +120,7 @@ def test_extreme_clutter():
 
 
 @pytest.mark.parametrize("pol", [0, 1])
-def test_p50_skips_nothing_visible(pol):
+def test_p50_matches_reference(pol):
     rng = np.random.default_rng(50)
     for _ in range(5):
         d, h, r, zone = _profile(rng)
@@ -164,8 +164,8 @@ def test_structural_checks():
 
 
 def test_non_finite_result_raises_itm_error():
-    d = np.linspace(0, 10, 10)
+    # Every argument is valid, but a path of 1e300 km overflows the model.
     with pytest.raises(ItmError) as exc:
-        p1812_bt_loss(d_km=d, h_m=np.zeros(10), freq_ghz=0.45, p_pct=50.0, tx_height_m=math.nan, rx_height_m=2.0,
-                      polarization=0, dn=45.0, n0=325.0, phi_path_deg=40.0)  # fmt: skip
+        p1812_bt_loss(d_km=[0.0, 1.0, 1.0e300], h_m=np.zeros(3), freq_ghz=0.45, p_pct=50.0, tx_height_m=30.0,
+                      rx_height_m=2.0, polarization=0, dn=45.0, n0=325.0, phi_path_deg=40.0)  # fmt: skip
     assert exc.value.code == 2004
