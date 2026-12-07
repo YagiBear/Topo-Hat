@@ -49,6 +49,7 @@ from itm_pybind._native import (
     WARN__TX_HORIZON_DISTANCE_1,
     WARN__TX_HORIZON_DISTANCE_2,
     WARN__TX_TERMINAL_HEIGHT,
+    P1812Result,
     P2PResult,
     error_meaning,
     error_name,
@@ -60,6 +61,7 @@ from itm_pybind._native import (
     itm_p2p_tls_loss_db,
     itm_sweep,
     mode_name,
+    p1812_bt_loss,
     warning_names,
 )
 from itm_pybind._types import BatchResult, ItmError
@@ -77,6 +79,8 @@ __all__ = [
     "itm_sweep",
     "itm_p2p_ex",
     "P2PResult",
+    "p1812_bt_loss",
+    "P1812Result",
     "itm_p2p_loss_db",
     "itm_p2p_tls_loss_db",
     "itm_area_loss_db",

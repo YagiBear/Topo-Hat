@@ -15,6 +15,7 @@
 #include "codes.h"
 #include "core.h"
 #include "itm.h"
+#include "p1812.h"
 
 namespace py = pybind11;
 
@@ -319,6 +320,65 @@ HeightArg parse_height(const py::object &obj, py::ssize_t n, const char *name, c
   }
   h.arr = a;
   return h;
+}
+
+// One P.1812-8 profile. Structural checks only: numeric 1-D arrays of one length (>= 3), finite values, zones 1/3/4.
+topohat::P1812Out p1812_bt_loss_impl(const py::object &d_obj, const py::object &h_obj, const py::object &r_obj,
+                                     const py::object &zone_obj, double freq_ghz, double p_pct, double tx_height_m,
+                                     double rx_height_m, int polarization, double dn, double n0, double phi_path_deg,
+                                     double pl_pct, double sigma_l_db, double dct_km, double dcr_km) {
+  auto as_array = [](const py::object &obj, const char *name) {
+    reject_non_numeric(obj, name);
+    ProfileArray a = ProfileArray::ensure(obj);
+    if (!a) throw py::type_error(std::string(name) + " must be an array of numbers");
+    if (a.ndim() != 1) throw py::value_error(std::string(name) + " must be 1-D");
+    return a;
+  };
+  const ProfileArray d = as_array(d_obj, "d_km");
+  const ProfileArray h = as_array(h_obj, "h_m");
+  const py::ssize_t n = d.shape(0);
+  if (h.shape(0) != n) throw py::value_error("d_km and h_m must have the same length");
+  if (n < 3) throw py::value_error("d_km must have at least 3 points");
+  ProfileArray r;
+  if (!r_obj.is_none()) {
+    r = as_array(r_obj, "r_m");
+    if (r.shape(0) != n) throw py::value_error("r_m must have the same length as d_km");
+  }
+  ProfileArray z;
+  if (!zone_obj.is_none()) {
+    z = as_array(zone_obj, "zone");
+    if (z.shape(0) != n) throw py::value_error("zone must have the same length as d_km");
+  }
+  if (polarization != 0 && polarization != 1) {
+    throw py::value_error("polarization must be 0 (horizontal) or 1 (vertical)");
+  }
+  for (py::ssize_t i = 0; i < n; ++i) {
+    if (!std::isfinite(d.data()[i])) throw py::value_error("d_km contains non-finite values");
+    if (!std::isfinite(h.data()[i])) throw py::value_error("h_m contains non-finite values");
+    if (r.size() > 0 && !std::isfinite(r.data()[i])) throw py::value_error("r_m values must be finite");
+  }
+  std::vector<std::uint8_t> zone_buf;
+  if (z.size() > 0) {
+    zone_buf.resize(static_cast<std::size_t>(n));
+    for (py::ssize_t i = 0; i < n; ++i) {
+      const double v = z.data()[i];
+      if (!(v == 1.0 || v == 3.0 || v == 4.0)) throw py::value_error("zone values must be 1, 3 or 4");
+      zone_buf[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(v);
+    }
+  }
+
+  const topohat::P1812Params prm{freq_ghz, p_pct, dn, n0, phi_path_deg, dct_km, dcr_km, pl_pct, sigma_l_db, polarization};
+  topohat::P1812Scratch scratch;
+  topohat::P1812Out res;
+  {
+    // The arrays stay referenced for the whole call.
+    py::gil_scoped_release release;
+    res = topohat::p1812_path(d.data(), h.data(), r.size() > 0 ? r.data() : nullptr,
+                              zone_buf.empty() ? nullptr : zone_buf.data(), static_cast<std::ptrdiff_t>(n), tx_height_m,
+                              rx_height_m, prm, scratch);
+  }
+  if (res.error != 0) throw ItmFailure{res.error, 0, "p1812_path"};
+  return res;
 }
 
 py::object itm_p2p_batch_impl(ProfileArray profiles, const py::object &offsets_obj, const py::object &distances_obj,
@@ -788,4 +848,72 @@ PYBIND11_MODULE(_native, m) {
       py::arg("climate"), py::arg("eps") = 15.0, py::arg("sgm") = 0.005, py::arg("ens0") = 301.0,
       py::arg("mdvar") = 12, py::arg("confidence_pct") = 50.0, py::arg("reliability_pct") = 50.0,
       py::arg("pairing") = "all", py::arg("threads") = 0);
+
+  py::class_<topohat::P1812Out>(m, "P1812Result",
+                               "Result of p1812_bt_loss. Read-only attributes: lb_db, lbfs_db, ld50_db, lbulla_db,\n"
+                               "lbulls_db, ldsph_db, lba_db, lbs_db, path_type (1 line of sight, 2 transhorizon) and\n"
+                               "theta_mrad. Instances can be pickled.")
+      .def_property_readonly("lb_db", [](const topohat::P1812Out &r) { return r.lb; })
+      .def_property_readonly("lbfs_db", [](const topohat::P1812Out &r) { return r.lbfs; })
+      .def_property_readonly("ld50_db", [](const topohat::P1812Out &r) { return r.ld50; })
+      .def_property_readonly("lbulla_db", [](const topohat::P1812Out &r) { return r.lbulla; })
+      .def_property_readonly("lbulls_db", [](const topohat::P1812Out &r) { return r.lbulls; })
+      .def_property_readonly("ldsph_db", [](const topohat::P1812Out &r) { return r.ldsph; })
+      .def_property_readonly("lba_db", [](const topohat::P1812Out &r) { return r.lba; })
+      .def_property_readonly("lbs_db", [](const topohat::P1812Out &r) { return r.lbs; })
+      .def_property_readonly("path_type", [](const topohat::P1812Out &r) { return static_cast<int>(r.path_type); })
+      .def_property_readonly("theta_mrad", [](const topohat::P1812Out &r) { return r.theta_mrad; })
+      .def(py::pickle(
+          [](const topohat::P1812Out &r) {
+            return py::make_tuple(r.lb, r.lbfs, r.ld50, r.lbulla, r.lbulls, r.ldsph, r.lba, r.lbs,
+                                  static_cast<unsigned int>(r.path_type), r.theta_mrad);
+          },
+          [](py::tuple t) {
+            if (t.size() != 10) throw py::value_error("P1812Result state must be a tuple of 10 items");
+            topohat::P1812Out r;
+            try {
+              r.lb = t[0].cast<double>();
+              r.lbfs = t[1].cast<double>();
+              r.ld50 = t[2].cast<double>();
+              r.lbulla = t[3].cast<double>();
+              r.lbulls = t[4].cast<double>();
+              r.ldsph = t[5].cast<double>();
+              r.lba = t[6].cast<double>();
+              r.lbs = t[7].cast<double>();
+              const unsigned int pt = t[8].cast<unsigned int>();
+              if (pt != 1u && pt != 2u) throw py::value_error("P1812Result state has a path_type that is not 1 or 2");
+              r.path_type = static_cast<std::uint8_t>(pt);
+              r.theta_mrad = t[9].cast<double>();
+            } catch (const py::cast_error &) {
+              throw py::type_error("P1812Result state has an item of the wrong type or out of range");
+            }
+            r.error = 0;
+            return r;
+          }))
+      .def("__repr__", [](const topohat::P1812Out &r) {
+        std::ostringstream oss;
+        oss << "P1812Result(lb_db=" << std::fixed << std::setprecision(3) << r.lb << ", path_type=" << static_cast<int>(r.path_type)
+            << ", theta_mrad=" << r.theta_mrad << ")";
+        return oss.str();
+      });
+
+  m.def(
+      "p1812_bt_loss",
+      [](py::object d_km, py::object h_m, py::object r_m, py::object zone, double freq_ghz, double p_pct,
+         double tx_height_m, double rx_height_m, int polarization, double dn, double n0, double phi_path_deg,
+         double pl_pct, double sigma_l_db, double dct_km, double dcr_km) {
+        return p1812_bt_loss_impl(d_km, h_m, r_m, zone, freq_ghz, p_pct, tx_height_m, rx_height_m, polarization, dn,
+                                  n0, phi_path_deg, pl_pct, sigma_l_db, dct_km, dcr_km);
+      },
+      "Basic transmission loss of one path by ITU-R P.1812-8 (Section 4), not exceeded for p_pct percent of the\n"
+      "time and pl_pct percent of the locations.\n"
+      "d_km (distance from the transmitter, km, from 0 up) and h_m (ground height, m) are 1-D arrays of one length\n"
+      "(3 or more). r_m is the clutter height in m and zone is 1 (sea), 3 (coastal land) or 4 (inland) for each\n"
+      "point; None means all zeros and all inland. freq_ghz is in GHz; polarization is 0 (horizontal) or 1 (vertical).\n"
+      "Returns a P1812Result. Raises ValueError or TypeError for a bad argument and ItmError (code 2004) when the\n"
+      "loss is not a finite number.",
+      py::kw_only(), py::arg("d_km"), py::arg("h_m"), py::arg("r_m") = py::none(), py::arg("zone") = py::none(),
+      py::arg("freq_ghz"), py::arg("p_pct"), py::arg("tx_height_m"), py::arg("rx_height_m"), py::arg("polarization"),
+      py::arg("dn"), py::arg("n0"), py::arg("phi_path_deg"), py::arg("pl_pct") = 50.0, py::arg("sigma_l_db") = 0.0,
+      py::arg("dct_km") = 500.0, py::arg("dcr_km") = 500.0);
 }

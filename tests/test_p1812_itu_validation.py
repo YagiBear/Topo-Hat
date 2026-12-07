@@ -77,3 +77,16 @@ def test_reference_matches_itu_cases():
         got = bt_loss(c["f_ghz"], c["p"], c["d"], c["h"], c["R"], c["zone"], c["htg"], c["hrg"],
                       c["pol"], c["dn"], c["n0"], c["phi"])["Lb"]  # fmt: skip
         assert abs(got - c["lb"]) <= 1e-6, (c["name"], got, c["lb"])
+
+
+@pytest.mark.skipif(not os.environ.get(VALIDATION_ENV), reason=f"{VALIDATION_ENV} is not set")
+def test_cpp_matches_itu_cases():
+    from itm_pybind import p1812_bt_loss
+
+    cases = load_cases(os.environ[VALIDATION_ENV])
+    assert len(cases) == 63
+    for c in cases:
+        got = p1812_bt_loss(d_km=c["d"], h_m=c["h"], r_m=c["R"], zone=c["zone"], freq_ghz=c["f_ghz"], p_pct=c["p"],
+                            tx_height_m=c["htg"], rx_height_m=c["hrg"], polarization=c["pol"] - 1, dn=c["dn"],
+                            n0=c["n0"], phi_path_deg=c["phi"]).lb_db  # fmt: skip
+        assert abs(got - c["lb"]) <= 1e-6, (c["name"], got, c["lb"])
