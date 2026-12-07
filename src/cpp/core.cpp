@@ -151,28 +151,45 @@ void run_path(const BatchInput &in, const RadioParams &rp, const BatchOutput &ou
   write_result(out, i, r);
 }
 
+// What a sweep path needs before any sample is taken: its end points and terminal heights.
+struct SweepEnds {
+  std::int64_t t, r;
+  double x0, y0, dx, dy, distance_m, tx_h, rx_h;
+};
+
+// Resolves path i and runs the checks both sweeps share, in this order: 2001 (plane distance under 1 m), 1000, 1001
+// (terminal height outside [height_min, 3000] m), 2000 (an end point outside the grid). On a failure it writes the
+// result for path i and returns false.
+bool resolve_sweep_ends(const SweepInput &in, const BatchOutput &out, std::int64_t i, double height_min,
+                        SweepEnds &e) {
+  if (in.pairs) {
+    e.t = e.r = i;
+  } else {
+    e.t = i / in.n_rx;
+    e.r = i % in.n_rx;
+  }
+  e.x0 = in.tx_x[e.t];
+  e.y0 = in.tx_y[e.t];
+  e.dx = in.rx_x[e.r] - e.x0;
+  e.dy = in.rx_y[e.r] - e.y0;
+  e.distance_m = std::hypot(e.dx, e.dy);
+  if (e.distance_m < 1.0) return write_result(out, i, failure(kErrPathTooShort)), false;
+  e.tx_h = in.tx_heights ? in.tx_heights[e.t] : in.tx_height_scalar;
+  e.rx_h = in.rx_heights ? in.rx_heights[e.r] : in.rx_height_scalar;
+  if (!height_ok(e.tx_h, height_min)) return write_result(out, i, failure(ERROR__TX_TERMINAL_HEIGHT)), false;
+  if (!height_ok(e.rx_h, height_min)) return write_result(out, i, failure(ERROR__RX_TERMINAL_HEIGHT)), false;
+  double fx, fy;
+  if (!locate(in.grid, e.x0, e.y0, fx, fy) || !locate(in.grid, in.rx_x[e.r], in.rx_y[e.r], fx, fy)) {
+    return write_result(out, i, failure(kErrTerrainMissing)), false;
+  }
+  return true;
+}
+
 void run_sweep_path(const SweepInput &in, const RadioParams &rp, const BatchOutput &out, std::int64_t i,
                     Scratch &scratch) {
-  std::int64_t t, r;
-  if (in.pairs) {
-    t = r = i;
-  } else {
-    t = i / in.n_rx;
-    r = i % in.n_rx;
-  }
-  const double x0 = in.tx_x[t], y0 = in.tx_y[t];
-  const double dx = in.rx_x[r] - x0;
-  const double dy = in.rx_y[r] - y0;
-  const double distance_m = std::hypot(dx, dy);
-  if (distance_m < 1.0) return write_result(out, i, failure(kErrPathTooShort));
-  double fx, fy;
-  const double tx_h = in.tx_heights ? in.tx_heights[t] : in.tx_height_scalar;
-  const double rx_h = in.rx_heights ? in.rx_heights[r] : in.rx_height_scalar;
-  if (!height_ok(tx_h)) return write_result(out, i, failure(ERROR__TX_TERMINAL_HEIGHT));
-  if (!height_ok(rx_h)) return write_result(out, i, failure(ERROR__RX_TERMINAL_HEIGHT));
-  if (!locate(in.grid, x0, y0, fx, fy) || !locate(in.grid, in.rx_x[r], in.rx_y[r], fx, fy)) {
-    return write_result(out, i, failure(kErrTerrainMissing));
-  }
+  SweepEnds e;
+  if (!resolve_sweep_ends(in, out, i, 0.5, e)) return;
+  const double x0 = e.x0, y0 = e.y0, dx = e.dx, dy = e.dy, distance_m = e.distance_m, tx_h = e.tx_h, rx_h = e.rx_h;
   const double rounded = std::nearbyint(distance_m / in.step_m);
   const std::int64_t intervals = rounded < 1.0 ? 1 : static_cast<std::int64_t>(rounded);
   scratch.elev.resize(static_cast<std::size_t>(intervals + 1));
@@ -196,26 +213,10 @@ constexpr std::uint8_t kZoneSea = 1, kZoneCoastal = 3, kZoneInland = 4;
 void run_p1812_sweep_path(const P1812SweepInput &pin, const P1812Params &prm, const BatchOutput &out, std::int64_t i,
                           Scratch &scratch) {
   const SweepInput &in = pin.geo;
-  std::int64_t t, r;
-  if (in.pairs) {
-    t = r = i;
-  } else {
-    t = i / in.n_rx;
-    r = i % in.n_rx;
-  }
-  const double x0 = in.tx_x[t], y0 = in.tx_y[t];
-  const double dx = in.rx_x[r] - x0;
-  const double dy = in.rx_y[r] - y0;
-  const double distance_m = std::hypot(dx, dy);
-  if (distance_m < 1.0) return write_result(out, i, failure(kErrPathTooShort));
+  SweepEnds e;
+  if (!resolve_sweep_ends(in, out, i, kP1812HeightMin, e)) return;
+  const double x0 = e.x0, y0 = e.y0, dx = e.dx, dy = e.dy, distance_m = e.distance_m, tx_h = e.tx_h, rx_h = e.rx_h;
   double fx, fy;
-  const double tx_h = in.tx_heights ? in.tx_heights[t] : in.tx_height_scalar;
-  const double rx_h = in.rx_heights ? in.rx_heights[r] : in.rx_height_scalar;
-  if (!height_ok(tx_h, kP1812HeightMin)) return write_result(out, i, failure(ERROR__TX_TERMINAL_HEIGHT));
-  if (!height_ok(rx_h, kP1812HeightMin)) return write_result(out, i, failure(ERROR__RX_TERMINAL_HEIGHT));
-  if (!locate(in.grid, x0, y0, fx, fy) || !locate(in.grid, in.rx_x[r], in.rx_y[r], fx, fy)) {
-    return write_result(out, i, failure(kErrTerrainMissing));
-  }
   const double rounded = std::nearbyint(distance_m / in.step_m);
   const std::int64_t intervals = rounded < 2.0 ? 2 : static_cast<std::int64_t>(rounded);
   const std::size_t n = static_cast<std::size_t>(intervals + 1);
