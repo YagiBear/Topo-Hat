@@ -1,8 +1,8 @@
 # itm-pybind
 
-Python bindings for the [NTIA Irregular Terrain Model (ITM)](https://github.com/NTIA/itm), the radio path loss model from the US National Telecommunications and Information Administration. The extension releases the GIL while it computes, so threaded callers scale across cores, and it can predict many paths in one call.
+Python bindings for two radio path loss models: the [NTIA Irregular Terrain Model (ITM)](https://github.com/NTIA/itm), from the US National Telecommunications and Information Administration, and Recommendation ITU-R P.1812-8. The extension releases the GIL while it computes, so threaded callers scale across cores, and it can predict many paths in one call.
 
-The package does one job: it turns a terrain profile and radio settings into a basic transmission loss in dB. It does not read terrain files, project maps, model clutter or buildings, apply thresholds, use antenna patterns, or implement any other propagation model. You supply the profile.
+The package does one job: it turns a terrain profile and radio settings into a basic transmission loss in dB. It does not read terrain files, project maps, model buildings, apply thresholds, use antenna patterns, or implement any other propagation model. The ITM calls do not model clutter; the P.1812-8 calls take clutter heights from you. You supply the profile.
 
 ## Install
 
@@ -141,7 +141,7 @@ print(error_name(int(result.errors[2])))  # ERROR__PROFILE_TOO_SHORT
   | `mode` | uint8 | Propagation mode; 0 for a failed path |
   | `errors` | int32 | 0 for a good path, otherwise an error code (see below) |
 
-- A bad path does not raise. It gets NaN loss, warnings 0, mode 0 and a non-zero code in `errors`, and the other paths are unaffected. `errors` holds 0 for a good path, NTIA's code (1000 to 1022; there is no 1015), or one of this package's codes 2000 to 2004 (2000 only from `itm_sweep`). Always check `errors` before you use `loss_db`.
+- A bad path does not raise. It gets NaN loss, warnings 0, mode 0 and a non-zero code in `errors`, and the other paths are unaffected. `errors` holds 0 for a good path, NTIA's code (1000 to 1022; there is no 1015), or one of this package's codes 2000 to 2004 (2000 only from the sweeps). Always check `errors` before you use `loss_db`.
 - Everything shared by the whole batch is checked before any path runs, and a bad value raises `ValueError`, or `TypeError` when a value cannot be read as numbers. That covers the radio arguments (`freq_mhz`, `polarization`, `climate`, `eps`, `sgm`, `ens0`, `mdvar`), the percentages, `threads`, the shape and dtype of `profiles`, `offsets` and `distances_km`, the offsets themselves, and a single-number height.
 - `threads=0` (the default) uses the number of cores the machine reports, at most 8. That number ignores CPU affinity and container limits, so pass an explicit `threads` inside a container with a CPU quota. An explicit count is capped at 64, and a negative count raises. Threads are started for the call and joined before it returns; nothing keeps running afterwards. A batch of 32 paths or fewer runs on the calling thread. The GIL is released while the paths compute.
 
@@ -191,6 +191,108 @@ The call:
 
 As in the batch, `mode` is chosen by distance, not by obstruction. Do not use it to decide whether a path is blocked.
 
+## P.1812-8: `p1812_bt_loss` and `p1812_sweep`
+
+Implements Recommendation ITU-R P.1812-8 (09/2025). Developed against, but not derived from, the py1812 reference implementation by Ivica Stevanovic (OFCOM, Switzerland).
+
+P.1812 is a second model, beside ITM. It predicts the basic transmission loss Lb, in dB, of a terrestrial point-to-area path from 30 MHz to 6 GHz. The result is the loss that is not exceeded for `p_pct` percent of the time and `pl_pct` percent of the locations. The two calls mirror the ITM calls: `p1812_bt_loss` takes one profile, like `itm_p2p_ex`, and `p1812_sweep` takes an elevation array, like `itm_sweep`.
+
+Not included: building entry loss, the alternative method of Attachment 4 of the Recommendation, and conversion to field strength.
+
+### One profile: `p1812_bt_loss`
+
+```python
+import numpy as np
+from itm_pybind import p1812_bt_loss
+
+d_km = np.linspace(0.0, 10.0, 101)    # distance from the transmitter, km
+h_m = 100.0 + 20.0 * np.sin(d_km)     # made-up terrain, metres above sea level
+r_m = np.full(101, 10.0)              # made-up clutter height, metres
+
+result = p1812_bt_loss(
+    d_km=d_km, h_m=h_m, r_m=r_m, freq_ghz=0.45, p_pct=50.0,
+    tx_height_m=30.0, rx_height_m=2.0, polarization=1,
+    dn=50.0, n0=325.0, phi_path_deg=45.0,   # example values only
+    pl_pct=90.0, sigma_l_db=5.5,
+)
+print(result.lb_db)                    # 149.54751372035034
+print(result.path_type, result.theta_mrad)  # 2 16.500761185022917
+```
+
+All arguments are keywords. Values outside the ranges below raise `ValueError`.
+
+| Argument | Meaning and valid values |
+|---|---|
+| `d_km` | Distance from the transmitter, km. A 1-D array that starts at 0 and strictly increases. At least 3 points |
+| `h_m` | Terrain height at each point, metres above sea level. Same length as `d_km` |
+| `r_m` | Representative clutter height at each point, metres, each in [0, 100]; see Table 2 of the Recommendation. `None` (the default) means no clutter |
+| `zone` | Radio-climatic zone at each point: 1 sea, 3 coastal land, 4 inland. `None` (the default) means all inland |
+| `freq_ghz` | 0.03 to 6 GHz |
+| `p_pct` | Percentage of time, 1 to 50 |
+| `tx_height_m`, `rx_height_m` | Antenna height above ground, 1 to 3000 m (the `itm_*` calls allow 0.5 to 3000 m) |
+| `polarization` | 0 horizontal, 1 vertical (the same convention as the `itm_*` calls) |
+| `dn` | Average radio-refractivity lapse rate through the lowest 1 km, N-units/km, 0 to 156.9 |
+| `n0` | Sea-level surface refractivity, N-units, 200 to 450 |
+| `phi_path_deg` | Latitude of the path centre, degrees, -90 to 90 |
+| `pl_pct` | Percentage of locations, 1 to 99. Default 50 |
+| `sigma_l_db` | Location standard deviation, dB, 0 to 30. Default 0. You supply it, including any height factor |
+| `dct_km`, `dcr_km` | Distance over land from the transmitter and from the receiver to the coast, along the path, km. Default 500. A terminal over sea counts as 0 |
+
+- `dn`, `n0` and `phi_path_deg` describe the radio climate. You read `dn` and `n0` at the path centre from the digital maps that come with Recommendation ITU-R P.1812 on the ITU-R web page for the Recommendation (the files `DN50.TXT` and `N050.TXT`). The maps are not shipped with this package.
+- No location term is added when `sigma_l_db` is 0, when `pl_pct` is 50, or when the receiver is over sea.
+- The surface-height method of section 3.2.2 of the Recommendation needs no extra code: pass the surface height minus the terrain height as `r_m`.
+- The call raises `ItmError` (code 2004) when the loss is not a finite number.
+
+The result is a `P1812Result`. Its attributes are read-only, and all losses are in dB:
+
+| Attribute | Meaning |
+|---|---|
+| `lb_db` | Basic transmission loss Lb, the final result |
+| `lbfs_db` | Free-space loss for the path |
+| `ld50_db` | Diffraction loss that the median (50 %) path gets: the delta-Bullington method with a spherical-earth term |
+| `lbulla_db` | Bullington diffraction loss of the actual profile |
+| `lbulls_db` | Bullington diffraction loss of the smooth profile, with no terrain or clutter |
+| `ldsph_db` | Spherical-earth diffraction loss |
+| `lba_db` | Loss from ducting and layer reflection |
+| `lbs_db` | Loss from troposcatter |
+| `path_type` | 1 line of sight, 2 transhorizon |
+| `theta_mrad` | Path angular distance, milliradians |
+
+### A whole grid at once: `p1812_sweep`
+
+`p1812_sweep` works like `itm_sweep` and returns the same `BatchResult`. The geometry, the pairing (`"all"` or `"pairs"`), the limits (50,000,000 paths; 10,000,000 samples per path), `threads` and the release of the GIL are the same.
+
+```python
+import numpy as np
+from itm_pybind import p1812_sweep
+
+# A synthetic 201 x 201 surface with 30 m pixels. Heights are in metres.
+rows, cols = np.mgrid[0:201, 0:201]
+elevation = 100.0 + 20.0 * np.sin(rows / 15.0) * np.cos(cols / 11.0)
+clutter = np.full(elevation.shape, 10.0, dtype=np.float32)  # made-up clutter height, metres
+zone = np.full(elevation.shape, 4, dtype=np.uint8)          # all inland
+
+result = p1812_sweep(
+    elevation, 0.0, 0.0, 30.0, 30.0,   # origin_x, origin_y, pixel_dx, pixel_dy
+    np.array([3000.0]), np.array([3000.0]),
+    (cols * 30.0).ravel().astype(float), (rows * 30.0).ravel().astype(float),
+    step_m=30.0, tx_height_m=30.0, rx_height_m=2.0,
+    freq_ghz=0.45, p_pct=50.0, polarization=1,
+    dn=50.0, n0=325.0, phi_path_deg=45.0,   # example values only
+    clutter_height=clutter, zone=zone,
+)
+print(result.loss_db.shape)                                  # (1, 40401)
+print(np.count_nonzero(result.errors), result.errors.max())  # 1 2001: the zero-length path
+```
+
+- A path is sampled every `step_m` metres, in at least 2 intervals (3 samples). Elevation is bilinear between pixel centres. The clutter height and the zone come from the pixel nearest to each sample.
+- `clutter_height` and `zone` must have the same shape as `elevation`. `None` means no clutter and all inland. Only the pixels that a path samples matter.
+- `zone` may be any numeric array. It is converted through a temporary float64 copy (8 bytes per pixel) before it is narrowed. Values 1, 3 and 4 are kept, NaN means missing (code 2000), and any other value is invalid (code 2005).
+- `dn`, `n0` and `phi_path_deg` are single values for the whole call. Pass the values for the middle of your area. `pl_pct`, `sigma_l_db`, `dct_km` and `dcr_km` are single values too.
+- `tx_height_m` and `rx_height_m` must be in 1 to 3000 m. A bad element of a height array fails only its own path, with code 1000 or 1001.
+- In the result, `loss_db` is Lb, `mode` holds the path type (1 line of sight, 2 transhorizon) and `warnings` is 0.
+- A bad path does not raise. Its loss is NaN and its code is in `errors`. Always check `errors` before you use `loss_db`. The codes are 2000, 2001, 1000, 1001, 2004, and these two: 2005 `ERROR__INVALID_ZONE` (a zone value on the path is not 1, 3 or 4) and 2006 `ERROR__INVALID_CLUTTER_HEIGHT` (a clutter height on the path is negative or above 100 m). A NaN clutter height or zone gives 2000.
+
 ## Errors and warnings
 
 Bad arguments raise `ValueError`, or `TypeError` when a value cannot be read as numbers. When NTIA itself reports an error, the call raises `ItmError`, a subclass of `RuntimeError`. It has these attributes:
@@ -223,15 +325,17 @@ Codes 1000 to 1022 are NTIA's (there is no 1015). `itm_p2p_ex` raises them as `I
 
 | Code | Name | Meaning |
 |---|---|---|
-| 2000 | `ERROR__TERRAIN_MISSING` | Returned by `itm_sweep` only: an end point or a sample of the path is outside the array, or a sample has a NaN among the four pixel centres around it |
-| 2001 | `ERROR__PATH_TOO_SHORT` | The path is too short. For a single or batch call: the distance is not a finite number greater than zero. For `itm_sweep`: the path is under 1 m long |
+| 2000 | `ERROR__TERRAIN_MISSING` | Returned by `itm_sweep` and `p1812_sweep` only: an end point or a sample of the path is outside the array, or a sample has a NaN among the four pixel centres around it. `p1812_sweep` also returns it for a NaN clutter height or zone |
+| 2001 | `ERROR__PATH_TOO_SHORT` | The path is too short. For a single or batch call: the distance is not a finite number greater than zero. For a sweep: the path is under 1 m long |
 | 2002 | `ERROR__NON_FINITE_ELEVATION` | The profile holds a value that is not a finite number |
 | 2003 | `ERROR__PROFILE_TOO_SHORT` | The profile has fewer than 2 samples |
-| 2004 | `ERROR__NON_FINITE_RESULT` | The model reported success but the loss is not a finite number. A guard: `itm_p2p_ex` would raise it as `ItmError`; a batch or a sweep reports it in `errors` |
+| 2004 | `ERROR__NON_FINITE_RESULT` | The model reported success but the loss is not a finite number. A guard: `itm_p2p_ex` and `p1812_bt_loss` would raise it as `ItmError`; a batch or a sweep reports it in `errors` |
+| 2005 | `ERROR__INVALID_ZONE` | Returned by `p1812_sweep` only: A zone value is not 1 (sea), 3 (coastal land) or 4 (inland) |
+| 2006 | `ERROR__INVALID_CLUTTER_HEIGHT` | Returned by `p1812_sweep` only: A clutter height is negative or above 100 m |
 
 ## Predictions are estimates
 
-ITM is a statistical model. Its predictions are estimates, not guarantees. The tests check that NTIA's reference cases are reproduced to within 0.1 dB; they say nothing about how close a prediction is to a measurement on your terrain.
+ITM and P.1812 are statistical models. Their predictions are estimates, not guarantees. The tests check that NTIA's reference cases are reproduced to within 0.1 dB; they say nothing about how close a prediction is to a measurement on your terrain.
 
 ## Maintenance
 

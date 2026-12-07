@@ -998,9 +998,11 @@ PYBIND11_MODULE(_native, m) {
       py::arg("pairing") = "all", py::arg("threads") = 0);
 
   py::class_<topohat::P1812Out>(m, "P1812Result",
-                               "Result of p1812_bt_loss. Read-only attributes: lb_db, lbfs_db, ld50_db, lbulla_db,\n"
-                               "lbulls_db, ldsph_db, lba_db, lbs_db, path_type (1 line of sight, 2 transhorizon) and\n"
-                               "theta_mrad. Instances can be pickled.")
+                               "Result of p1812_bt_loss. Read-only attributes, all in dB unless noted: lb_db (basic transmission loss),\n"
+                               "lbfs_db (free-space loss), ld50_db (delta-Bullington diffraction loss, median), lbulla_db (Bullington\n"
+                               "loss of the actual profile), lbulls_db (Bullington loss of the smooth profile), ldsph_db (spherical-earth\n"
+                               "diffraction loss), lba_db (ducting and layer-reflection loss), lbs_db (troposcatter loss), path_type\n"
+                               "(1 line of sight, 2 transhorizon) and theta_mrad (path angular distance, mrad). Instances can be pickled.")
       .def_property_readonly("lb_db", [](const topohat::P1812Out &r) { return r.lb; })
       .def_property_readonly("lbfs_db", [](const topohat::P1812Out &r) { return r.lbfs; })
       .def_property_readonly("ld50_db", [](const topohat::P1812Out &r) { return r.ld50; })
@@ -1053,13 +1055,23 @@ PYBIND11_MODULE(_native, m) {
         return p1812_bt_loss_impl(d_km, h_m, r_m, zone, freq_ghz, p_pct, tx_height_m, rx_height_m, polarization, dn,
                                   n0, phi_path_deg, pl_pct, sigma_l_db, dct_km, dcr_km);
       },
-      "Basic transmission loss of one path by ITU-R P.1812-8 (Section 4), not exceeded for p_pct percent of the\n"
-      "time and pl_pct percent of the locations.\n"
-      "d_km (distance from the transmitter, km, from 0 up) and h_m (ground height, m) are 1-D arrays of one length\n"
-      "(3 or more). r_m is the clutter height in m and zone is 1 (sea), 3 (coastal land) or 4 (inland) for each\n"
-      "point; None means all zeros and all inland. freq_ghz is in GHz; polarization is 0 (horizontal) or 1 (vertical).\n"
+      "Basic transmission loss Lb of one path by ITU-R P.1812-8 (Section 4), in dB, not exceeded for p_pct percent\n"
+      "of the time and pl_pct percent of the locations. For terrestrial point-to-area paths, 30 MHz to 6 GHz.\n"
+      "d_km (km from the transmitter; starts at 0 and strictly increases) and h_m (terrain height above sea level,\n"
+      "m) are 1-D arrays of one length, 3 points or more. r_m (representative clutter height, m, each in [0, 100];\n"
+      "see Table 2 of the Recommendation) and zone (1 sea, 3 coastal land, 4 inland) have the same length; None\n"
+      "means no clutter and all inland. freq_ghz is in GHz, p_pct in [1, 50]. tx_height_m and rx_height_m are\n"
+      "antenna heights above ground, m, in [1, 3000]. polarization is 0 (horizontal) or 1 (vertical).\n"
+      "dn is the average radio-refractivity lapse rate through the lowest 1 km (N-units/km, 0 to 156.9), n0 the\n"
+      "sea-level surface refractivity (N-units, 200 to 450) and phi_path_deg the latitude of the path centre\n"
+      "(degrees). The caller reads them at the path centre from the digital maps that come with the\n"
+      "Recommendation; the maps are not shipped here. sigma_l_db is the location standard deviation in dB, in [0, 30], set by the caller (including any\n"
+      "height factor); no location term is added when sigma_l_db is 0, when pl_pct is 50, or when the receiver is\n"
+      "over sea. pl_pct is in [1, 99]. dct_km and dcr_km are the distances over land from the transmitter and from\n"
+      "the receiver to the coast along the path, in km (default 500; a terminal over sea counts as 0).\n"
       "Returns a P1812Result. Raises ValueError or TypeError for a bad argument and ItmError (code 2004) when the\n"
-      "loss is not a finite number.",
+      "loss is not a finite number. Not included: building entry loss and the alternative method of Attachment 4.\n"
+      "The surface-height method needs no extra argument: pass surface height minus terrain height as r_m.",
       py::kw_only(), py::arg("d_km"), py::arg("h_m"), py::arg("r_m") = py::none(), py::arg("zone") = py::none(),
       py::arg("freq_ghz"), py::arg("p_pct"), py::arg("tx_height_m"), py::arg("rx_height_m"), py::arg("polarization"),
       py::arg("dn"), py::arg("n0"), py::arg("phi_path_deg"), py::arg("pl_pct") = 50.0, py::arg("sigma_l_db") = 0.0,
@@ -1076,21 +1088,25 @@ PYBIND11_MODULE(_native, m) {
                                 tx_height_m, rx_height_m, freq_ghz, p_pct, polarization, dn, n0, phi_path_deg,
                                 clutter_height, zone, pl_pct, sigma_l_db, dct_km, dcr_km, pairing, threads);
       },
-      "Basic transmission loss (ITU-R P.1812-8, Section 4) of every path between transmitters and receivers over\n"
+      "Basic transmission loss Lb (ITU-R P.1812-8, Section 4) of every path between transmitters and receivers over\n"
       "an elevation array, on several threads, with the GIL released.\n"
       "The grid, coordinates, step_m, pairing, path limit and threads work as in itm_sweep, with one difference:\n"
       "a path always has at least 2 steps (3 samples). Elevation is bilinear between pixel centres.\n"
-      "clutter_height (m, rounded to float32) and zone must have the shape of elevation; None means all zeros and\n"
-      "all inland. Zone holds 1 (sea), 3 (coastal land) or 4 (inland); NaN means missing and any other value is\n"
-      "invalid. Clutter height and zone are read from the pixel nearest to each sample (halves round away from\n"
-      "zero); a clutter height must be in [0, 100] m.\n"
-      "tx_height_m and rx_height_m (m, in [1, 3000]) are one number, or one value per transmitter or receiver\n"
-      "(per path for \"pairs\"). freq_ghz is in GHz; polarization is 0 (horizontal) or 1 (vertical).\n"
-      "Returns BatchResult(loss_db, warnings, mode, errors): loss_db is the basic transmission loss, mode is the\n"
-      "path type (1 line of sight, 2 transhorizon) and warnings is 0. A bad path does not raise: its loss_db is\n"
-      "NaN and its code is in errors (0 means good): 2000 (no terrain, clutter height or zone along the path),\n"
-      "2001 (path under 1 m), 1000 and 1001 (terminal height out of range), 2004, 2005 (invalid zone) and 2006\n"
-      "(invalid clutter height). Errors in the shared arguments raise ValueError or TypeError.",
+      "clutter_height (representative clutter height, m, rounded to float32) and zone must have the shape of\n"
+      "elevation; None means no clutter and all inland. Zone holds 1 (sea), 3 (coastal land) or 4 (inland); NaN\n"
+      "means missing and any other value is invalid. Any numeric zone array is accepted; it is converted through a\n"
+      "temporary float64 copy (8 bytes per pixel). Clutter height and zone are read from the pixel nearest to each\n"
+      "sample (halves round away from zero); a clutter height must be in [0, 100] m.\n"
+      "tx_height_m and rx_height_m (m above ground, in [1, 3000]) are one number, or one value per transmitter or\n"
+      "receiver (per path for \"pairs\"). freq_ghz is in GHz, p_pct in [1, 50]; polarization is 0 (horizontal) or 1\n"
+      "(vertical). dn (N-units/km), n0 (N-units) and phi_path_deg (degrees) are single values for the whole call,\n"
+      "as in p1812_bt_loss, and so are pl_pct, sigma_l_db, dct_km and dcr_km.\n"
+      "Returns BatchResult(loss_db, warnings, mode, errors): loss_db is Lb, mode is the path type (1 line of sight,\n"
+      "2 transhorizon) and warnings is 0. A bad path does not raise: its loss_db is NaN and its code is in errors\n"
+      "(0 means good): 2000 (no terrain, clutter height or zone along the path), 2001 (path under 1 m), 1000 and\n"
+      "1001 (terminal height out of range), 2004 (loss not finite), 2005 ERROR__INVALID_ZONE (a zone value is not\n"
+      "1, 3 or 4) and 2006 ERROR__INVALID_CLUTTER_HEIGHT (a clutter height is negative or above 100 m). Errors in\n"
+      "the shared arguments raise ValueError or TypeError.",
       py::arg("elevation"), py::arg("origin_x"), py::arg("origin_y"), py::arg("pixel_dx"), py::arg("pixel_dy"),
       py::arg("tx_x"), py::arg("tx_y"), py::arg("rx_x"), py::arg("rx_y"), py::kw_only(), py::arg("step_m"),
       py::arg("tx_height_m"), py::arg("rx_height_m"), py::arg("freq_ghz"), py::arg("p_pct"), py::arg("polarization"),

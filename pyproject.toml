@@ -4,13 +4,13 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "itm-pybind"
-version = "0.3.0"
-description = "Python bindings for NTIA ITS Irregular Terrain Model (ITM) C++"
+version = "0.4.0"
+description = "Python bindings for the NTIA Irregular Terrain Model (ITM) and ITU-R P.1812-8 radio path loss"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Simon" }]
-keywords = ["itm", "irregular-terrain-model", "longley-rice", "radio", "propagation", "ntia"]
+keywords = ["itm", "p1812", "itu-r", "irregular-terrain-model", "longley-rice", "radio", "propagation", "ntia"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "License :: OSI Approved :: MIT License",

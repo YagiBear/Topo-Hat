@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+### Added
+
+- Added `p1812_bt_loss` and `p1812_sweep` (ITU-R P.1812-8).
+- `p1812_bt_loss` returns the basic transmission loss of one profile, with the intermediate losses, as a `P1812Result`. `p1812_sweep` does the same for every path over an elevation array, like `itm_sweep`, and returns a `BatchResult`.
+- New per-path error codes for `p1812_sweep`: 2005 (`ERROR__INVALID_ZONE`, a zone value is not 1, 3 or 4) and 2006 (`ERROR__INVALID_CLUTTER_HEIGHT`, a clutter height is negative or above 100 m). A NaN clutter height or zone gives 2000.
+- The README has a section on P.1812-8.
+
+### Changed
+
+- The P.1812-8 calls accept terminal heights of 1 to 3000 m. The `itm_*` calls keep 0.5 to 3000 m.
+
+Results of the existing calls for the same valid inputs are unchanged from 0.3.0.
+
 ## 0.3.0 (2026-12-06)
 
 ### Added
