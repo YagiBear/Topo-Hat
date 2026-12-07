@@ -1,5 +1,9 @@
-date,call,threads,paths,elapsed_s,us_per_path,load_1m,cpu_model,notes
-2026-12-05,numpy_sampling+itm_p2p_batch,1,785348,41.3599,52.664,6.55,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
-2026-12-05,numpy_sampling+itm_p2p_batch,8,785348,35.6877,45.442,9.83,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
-2026-12-05,itm_sweep,1,785348,7.7061,9.812,10.34,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
-2026-12-05,itm_sweep,8,785348,1.4232,1.812,10.47,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
+date,call,model,threads,paths,elapsed_s,us_per_path,load_1m,cpu_model,notes
+2026-12-05,numpy_sampling+itm_p2p_batch,itm,1,785348,41.3599,52.664,6.55,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
+2026-12-05,numpy_sampling+itm_p2p_batch,itm,8,785348,35.6877,45.442,9.83,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
+2026-12-05,itm_sweep,itm,1,785348,7.7061,9.812,10.34,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
+2026-12-05,itm_sweep,itm,8,785348,1.4232,1.812,10.47,13th Gen Intel(R) Core(TM) i9-13900HK,measured under load
+2026-12-07,itm_sweep,itm,1,785348,7.7921,9.922,5.37,13th Gen Intel(R) Core(TM) i9-13900HK,median of 5 interleaved runs; measured under load
+2026-12-07,p1812_sweep,p1812,1,785348,11.8390,15.075,5.37,13th Gen Intel(R) Core(TM) i9-13900HK,"median of 5 interleaved runs; measured under load; clutter 10 m everywhere, no zone array"
+2026-12-07,itm_sweep,itm,2,785348,3.8591,4.914,5.43,13th Gen Intel(R) Core(TM) i9-13900HK,median of 5 interleaved runs; measured under load
+2026-12-07,p1812_sweep,p1812,2,785348,5.8829,7.491,8.67,13th Gen Intel(R) Core(TM) i9-13900HK,"median of 5 interleaved runs; measured under load; clutter 10 m everywhere, no zone array"
