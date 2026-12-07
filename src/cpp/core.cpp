@@ -25,7 +25,8 @@ PathResult failure(int error) {
   return r;
 }
 
-bool height_ok(double h) { return std::isfinite(h) && h >= 0.5 && h <= 3000.0; }
+// ITM terminals are 0.5 m to 3000 m; P.1812 passes 1.0 as the lower bound.
+bool height_ok(double h, double lo = 0.5) { return std::isfinite(h) && h >= lo && h <= 3000.0; }
 
 } // namespace
 
@@ -120,6 +121,9 @@ constexpr std::int64_t kChunkPaths = 32;
 // Per-thread working vectors, created once by each thread and reused for every path it handles.
 struct Scratch {
   std::vector<double> elev, pfl;
+  P1812Scratch p1812;
+  std::vector<double> d_km, clutter;
+  std::vector<std::uint8_t> zone;
 };
 
 void write_result(const BatchOutput &out, std::int64_t i, const PathResult &r) {
@@ -183,6 +187,79 @@ void run_sweep_path(const SweepInput &in, const RadioParams &rp, const BatchOutp
   write_result(out, i,
                p2p_cr_path(scratch.elev.data(), static_cast<std::ptrdiff_t>(intervals + 1), distance_m / 1000.0, tx_h,
                            rx_h, rp, scratch.pfl));
+}
+
+constexpr double kP1812HeightMin = 1.0;
+constexpr double kClutterMax = 100.0;
+constexpr std::uint8_t kZoneSea = 1, kZoneCoastal = 3, kZoneInland = 4;
+
+void run_p1812_sweep_path(const P1812SweepInput &pin, const P1812Params &prm, const BatchOutput &out, std::int64_t i,
+                          Scratch &scratch) {
+  const SweepInput &in = pin.geo;
+  std::int64_t t, r;
+  if (in.pairs) {
+    t = r = i;
+  } else {
+    t = i / in.n_rx;
+    r = i % in.n_rx;
+  }
+  const double x0 = in.tx_x[t], y0 = in.tx_y[t];
+  const double dx = in.rx_x[r] - x0;
+  const double dy = in.rx_y[r] - y0;
+  const double distance_m = std::hypot(dx, dy);
+  if (distance_m < 1.0) return write_result(out, i, failure(kErrPathTooShort));
+  double fx, fy;
+  const double tx_h = in.tx_heights ? in.tx_heights[t] : in.tx_height_scalar;
+  const double rx_h = in.rx_heights ? in.rx_heights[r] : in.rx_height_scalar;
+  if (!height_ok(tx_h, kP1812HeightMin)) return write_result(out, i, failure(ERROR__TX_TERMINAL_HEIGHT));
+  if (!height_ok(rx_h, kP1812HeightMin)) return write_result(out, i, failure(ERROR__RX_TERMINAL_HEIGHT));
+  if (!locate(in.grid, x0, y0, fx, fy) || !locate(in.grid, in.rx_x[r], in.rx_y[r], fx, fy)) {
+    return write_result(out, i, failure(kErrTerrainMissing));
+  }
+  const double rounded = std::nearbyint(distance_m / in.step_m);
+  const std::int64_t intervals = rounded < 2.0 ? 2 : static_cast<std::int64_t>(rounded);
+  const std::size_t n = static_cast<std::size_t>(intervals + 1);
+  scratch.elev.resize(n);
+  scratch.d_km.resize(n);
+  if (pin.clutter) scratch.clutter.resize(n);
+  if (pin.zone) scratch.zone.resize(n);
+  for (std::int64_t k = 0; k <= intervals; ++k) {
+    const std::size_t ks = static_cast<std::size_t>(k);
+    const double frac = static_cast<double>(k) / static_cast<double>(intervals);
+    double z;
+    if (!sample_height(in.grid, x0 + frac * dx, y0 + frac * dy, z)) {
+      return write_result(out, i, failure(kErrTerrainMissing));
+    }
+    scratch.elev[ks] = z;
+    scratch.d_km[ks] = (frac * distance_m) / 1000.0;
+    if (pin.clutter || pin.zone) {
+      // locate succeeded for this position above, so both pixel indices are inside the grid.
+      locate(in.grid, x0 + frac * dx, y0 + frac * dy, fx, fy);
+      const std::int64_t px = static_cast<std::int64_t>(std::lround(fx)) + static_cast<std::int64_t>(std::lround(fy)) * in.grid.cols;
+      if (pin.clutter) {
+        const double c = pin.clutter[px];
+        if (std::isnan(c)) return write_result(out, i, failure(kErrTerrainMissing));
+        if (!(c >= 0.0 && c <= kClutterMax)) return write_result(out, i, failure(kErrInvalidClutterHeight));
+        scratch.clutter[ks] = c;
+      }
+      if (pin.zone) {
+        const std::uint8_t zv = pin.zone[px];
+        if (zv == kZoneMissing) return write_result(out, i, failure(kErrTerrainMissing));
+        if (zv != kZoneSea && zv != kZoneCoastal && zv != kZoneInland) {
+          return write_result(out, i, failure(kErrInvalidZone));
+        }
+        scratch.zone[ks] = zv;
+      }
+    }
+  }
+  const P1812Out res = p1812_path(scratch.d_km.data(), scratch.elev.data(), pin.clutter ? scratch.clutter.data() : nullptr,
+                                  pin.zone ? scratch.zone.data() : nullptr, static_cast<std::ptrdiff_t>(n), tx_h, rx_h,
+                                  prm, scratch.p1812);
+  PathResult pr{};
+  pr.error = res.error;
+  pr.loss_db = res.lb;
+  pr.mode = res.path_type;
+  write_result(out, i, pr);
 }
 
 // State shared by the workers of one call. Lives on the calling thread's stack and outlives every worker.
@@ -264,6 +341,11 @@ void p2p_cr_batch(const BatchInput &in, const RadioParams &rp, int threads, cons
 void p2p_cr_sweep(const SweepInput &in, const RadioParams &rp, int threads, const BatchOutput &out) {
   const std::int64_t n = in.pairs ? in.n_tx : in.n_tx * in.n_rx;
   run_indexed(n, threads, [&](std::int64_t i, Scratch &scratch) { run_sweep_path(in, rp, out, i, scratch); });
+}
+
+void p1812_sweep(const P1812SweepInput &in, const P1812Params &prm, int threads, const BatchOutput &out) {
+  const std::int64_t n = in.geo.pairs ? in.geo.n_tx : in.geo.n_tx * in.geo.n_rx;
+  run_indexed(n, threads, [&](std::int64_t i, Scratch &scratch) { run_p1812_sweep_path(in, prm, out, i, scratch); });
 }
 
 } // namespace topohat

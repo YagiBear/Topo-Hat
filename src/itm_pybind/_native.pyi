@@ -29,6 +29,8 @@ ERROR__PATH_TOO_SHORT: int
 ERROR__NON_FINITE_ELEVATION: int
 ERROR__PROFILE_TOO_SHORT: int
 ERROR__NON_FINITE_RESULT: int
+ERROR__INVALID_ZONE: int
+ERROR__INVALID_CLUTTER_HEIGHT: int
 WARN__TX_TERMINAL_HEIGHT: int
 WARN__RX_TERMINAL_HEIGHT: int
 WARN__FREQUENCY: int
@@ -254,3 +256,33 @@ def p1812_bt_loss(
     dct_km: float = 500.0,
     dcr_km: float = 500.0,
 ) -> P1812Result: ...
+
+def p1812_sweep(
+    elevation: Any,
+    origin_x: float,
+    origin_y: float,
+    pixel_dx: float,
+    pixel_dy: float,
+    tx_x: Any,
+    tx_y: Any,
+    rx_x: Any,
+    rx_y: Any,
+    *,
+    step_m: float,
+    tx_height_m: Any,
+    rx_height_m: Any,
+    freq_ghz: float,
+    p_pct: float,
+    polarization: int,
+    dn: float,
+    n0: float,
+    phi_path_deg: float,
+    clutter_height: Any = None,
+    zone: Any = None,
+    pl_pct: float = 50.0,
+    sigma_l_db: float = 0.0,
+    dct_km: float = 500.0,
+    dcr_km: float = 500.0,
+    pairing: str = "all",
+    threads: int = 0,
+) -> BatchResult: ...

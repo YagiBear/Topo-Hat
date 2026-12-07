@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "p1812.h"
+
 namespace topohat {
 
 struct RadioParams {
@@ -93,5 +95,24 @@ struct SweepInput {
 // then any sample outside it or on a NaN corner), then p2p_cr_path. A failed path has loss NaN, warnings 0, mode 0.
 // threads is an already-resolved count. Does not touch Python.
 void p2p_cr_sweep(const SweepInput &in, const RadioParams &rp, int threads, const BatchOutput &out);
+
+struct P1812SweepInput {
+  SweepInput geo;                // the grid, end points, pairing, step and terminal heights, as for p2p_cr_sweep
+  const float *clutter;          // nullable (all zero), rows x cols, metres
+  const std::uint8_t *zone;      // nullable (all inland), rows x cols: 1, 3 or 4; kZoneMissing and anything else are bad
+};
+
+// Zone buffer values with a meaning of their own: the binding writes kZoneMissing for NaN and kZoneInvalid for every
+// value that is not 1, 3 or 4.
+constexpr std::uint8_t kZoneMissing = 255;
+constexpr std::uint8_t kZoneInvalid = 0;
+
+// P.1812-8 over the same grid. Per path, first failure wins: 2001 (plane distance under 1 m), 1000, 1001 (outside
+// [1, 3000] m), 2000 (an end point outside the grid), then for each sample in order: elevation (2000), clutter
+// height (NaN 2000; negative or above 100 m 2006), zone (kZoneMissing 2000; not 1, 3 or 4 2005); then p1812_path
+// (its error is written as is). Samples are k / intervals of the way, intervals = max(nearbyint(distance / step), 2);
+// elevation is bilinear, clutter and zone come from the nearest pixel (halves round away from zero). loss_db is Lb
+// and mode is the path type; warnings is 0. threads is an already-resolved count. Does not touch Python.
+void p1812_sweep(const P1812SweepInput &in, const P1812Params &prm, int threads, const BatchOutput &out);
 
 } // namespace topohat

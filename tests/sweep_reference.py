@@ -28,13 +28,13 @@ def point_is_inside(elev, origin_x, origin_y, pixel_dx, pixel_dy, x, y):
     return bool(_inside(fx, fy, rows, cols))
 
 
-def reference_profile(elev, origin_x, origin_y, pixel_dx, pixel_dy, x0, y0, x1, y1, step_m):
+def reference_profile(elev, origin_x, origin_y, pixel_dx, pixel_dy, x0, y0, x1, y1, step_m, min_intervals=1):
     """Heights along one path (float64), and the path length in km; None for the profile if any sample is missing."""
     rows, cols = elev.shape
     dx = x1 - x0
     dy = y1 - y0
     distance_m = float(np.hypot(dx, dy))
-    intervals = max(1, int(np.rint(distance_m / step_m)))
+    intervals = max(min_intervals, int(np.rint(distance_m / step_m)))
     k = np.arange(intervals + 1, dtype=np.float64)
     frac = k / float(intervals)
     x = x0 + frac * dx

@@ -303,15 +303,17 @@ void reject_non_numeric(const py::object &obj, const char *name) {
   }
 }
 
-HeightArg parse_height(const py::object &obj, py::ssize_t n, const char *name, const char *per = "path") {
+// lo and range_text are the lower bound and its message text: ITM terminals start at 0.5 m, P.1812's at 1 m.
+HeightArg parse_height(const py::object &obj, py::ssize_t n, const char *name, const char *per = "path",
+                       double lo = 0.5, const char *range_text = "[0.5, 3000] meters") {
   reject_non_numeric(obj, name);
   HeightArray a = HeightArray::ensure(obj);
   if (!a) throw py::type_error(std::string(name) + " must be a number or an array of numbers");
   HeightArg h;
   if (a.ndim() == 0) {
     h.scalar = *a.data();
-    if (!(std::isfinite(h.scalar) && h.scalar >= 0.5 && h.scalar <= 3000.0)) {
-      throw py::value_error(std::string(name) + " must be in [0.5, 3000] meters");
+    if (!(std::isfinite(h.scalar) && h.scalar >= lo && h.scalar <= 3000.0)) {
+      throw py::value_error(std::string(name) + " must be in " + range_text);
     }
   } else if (a.ndim() == 1 && a.shape(0) == n) {
     h.per_path = true;
@@ -331,12 +333,9 @@ void require_coastal_distance(double v, const char *name) {
   if (!(std::isfinite(v) && v >= 0.0)) throw py::value_error(std::string(name) + " must be finite and >= 0");
 }
 
-// One P.1812-8 profile: scalar ranges, numeric 1-D arrays of one length (>= 3), distances from 0 and increasing,
-// clutter heights in [0, 100], zones 1/3/4.
-topohat::P1812Out p1812_bt_loss_impl(const py::object &d_obj, const py::object &h_obj, const py::object &r_obj,
-                                     const py::object &zone_obj, double freq_ghz, double p_pct, double tx_height_m,
-                                     double rx_height_m, int polarization, double dn, double n0, double phi_path_deg,
-                                     double pl_pct, double sigma_l_db, double dct_km, double dcr_km) {
+// The P.1812 scalar ranges shared by p1812_bt_loss and p1812_sweep. Terminal heights are checked by the callers.
+void require_p1812_scalars(double freq_ghz, double p_pct, double pl_pct, double sigma_l_db, double dn, double n0,
+                           double phi_path_deg, double dct_km, double dcr_km) {
   require_in_range(freq_ghz, 0.03, 6.0, "freq_ghz", "[0.03, 6]");
   require_in_range(p_pct, 1.0, 50.0, "p_pct", "[1, 50]");
   require_in_range(pl_pct, 1.0, 99.0, "pl_pct", "[1, 99]");
@@ -344,10 +343,19 @@ topohat::P1812Out p1812_bt_loss_impl(const py::object &d_obj, const py::object &
   require_in_range(dn, 0.0, 156.9, "dn", "[0, 156.9]");
   require_in_range(n0, 200.0, 450.0, "n0", "[200, 450]");
   require_in_range(phi_path_deg, -90.0, 90.0, "phi_path_deg", "[-90, 90]");
-  require_in_range(tx_height_m, 1.0, 3000.0, "tx_height_m", "[1, 3000] meters");
-  require_in_range(rx_height_m, 1.0, 3000.0, "rx_height_m", "[1, 3000] meters");
   require_coastal_distance(dct_km, "dct_km");
   require_coastal_distance(dcr_km, "dcr_km");
+}
+
+// One P.1812-8 profile: scalar ranges, numeric 1-D arrays of one length (>= 3), distances from 0 and increasing,
+// clutter heights in [0, 100], zones 1/3/4.
+topohat::P1812Out p1812_bt_loss_impl(const py::object &d_obj, const py::object &h_obj, const py::object &r_obj,
+                                     const py::object &zone_obj, double freq_ghz, double p_pct, double tx_height_m,
+                                     double rx_height_m, int polarization, double dn, double n0, double phi_path_deg,
+                                     double pl_pct, double sigma_l_db, double dct_km, double dcr_km) {
+  require_p1812_scalars(freq_ghz, p_pct, pl_pct, sigma_l_db, dn, n0, phi_path_deg, dct_km, dcr_km);
+  require_in_range(tx_height_m, 1.0, 3000.0, "tx_height_m", "[1, 3000] meters");
+  require_in_range(rx_height_m, 1.0, 3000.0, "rx_height_m", "[1, 3000] meters");
   auto as_array = [](const py::object &obj, const char *name) {
     reject_non_numeric(obj, name);
     ProfileArray a = ProfileArray::ensure(obj);
@@ -495,22 +503,30 @@ void require_finite(double v, const char *name) {
   if (!std::isfinite(v)) throw py::value_error(std::string(name) + " must be finite");
 }
 
-py::object itm_sweep_impl(const py::object &elevation_obj, double origin_x, double origin_y, double pixel_dx,
-                          double pixel_dy, const py::object &tx_x_obj, const py::object &tx_y_obj,
-                          const py::object &rx_x_obj, const py::object &rx_y_obj, double step_m,
-                          const py::object &tx_obj, const py::object &rx_obj, double freq_mhz, int polarization,
-                          int climate, double eps, double sgm, double ens0, int mdvar, double confidence,
-                          double reliability, const std::string &pairing, int threads) {
+// The grid, coordinates, step and pairing of a sweep, checked. Shared by itm_sweep and p1812_sweep, which check
+// these first and in this order.
+struct SweepGeometry {
+  FloatGrid elevation;
+  ProfileArray tx_x, tx_y, rx_x, rx_y;
+  std::int64_t rows = 0, cols = 0, n_tx = 0, n_rx = 0, n = 0;
+  bool pairs = false;
+};
+
+SweepGeometry parse_sweep_geometry(const py::object &elevation_obj, double origin_x, double origin_y, double pixel_dx,
+                                   double pixel_dy, const py::object &tx_x_obj, const py::object &tx_y_obj,
+                                   const py::object &rx_x_obj, const py::object &rx_y_obj, double step_m,
+                                   const std::string &pairing) {
+  SweepGeometry g;
   reject_non_numeric(elevation_obj, "elevation");
-  FloatGrid elevation = FloatGrid::ensure(elevation_obj);
-  if (!elevation) throw py::type_error("elevation must be a 2-D array of numbers");
-  if (elevation.ndim() != 2) throw py::value_error("elevation must be 2-D");
-  const std::int64_t rows = elevation.shape(0);
-  const std::int64_t cols = elevation.shape(1);
-  if (rows < 2 || cols < 2) throw py::value_error("elevation must be at least 2 x 2");
+  g.elevation = FloatGrid::ensure(elevation_obj);
+  if (!g.elevation) throw py::type_error("elevation must be a 2-D array of numbers");
+  if (g.elevation.ndim() != 2) throw py::value_error("elevation must be 2-D");
+  g.rows = g.elevation.shape(0);
+  g.cols = g.elevation.shape(1);
+  if (g.rows < 2 || g.cols < 2) throw py::value_error("elevation must be at least 2 x 2");
   {
-    const float *e = elevation.data();
-    const std::int64_t total = rows * cols;
+    const float *e = g.elevation.data();
+    const std::int64_t total = g.rows * g.cols;
     for (std::int64_t i = 0; i < total; ++i) {
       if (std::isinf(e[i])) {
         throw py::value_error(
@@ -523,84 +539,189 @@ py::object itm_sweep_impl(const py::object &elevation_obj, double origin_x, doub
   if (!(std::isfinite(pixel_dx) && pixel_dx > 0.0)) throw py::value_error("pixel_dx must be finite and > 0");
   if (!(std::isfinite(pixel_dy) && pixel_dy != 0.0)) throw py::value_error("pixel_dy must be finite and not 0");
 
-  ProfileArray tx_x = parse_coords(tx_x_obj, "tx_x");
-  ProfileArray tx_y = parse_coords(tx_y_obj, "tx_y");
-  ProfileArray rx_x = parse_coords(rx_x_obj, "rx_x");
-  ProfileArray rx_y = parse_coords(rx_y_obj, "rx_y");
-  if (tx_x.shape(0) != tx_y.shape(0)) throw py::value_error("tx_x and tx_y must have the same length");
-  if (rx_x.shape(0) != rx_y.shape(0)) throw py::value_error("rx_x and rx_y must have the same length");
-  const std::int64_t n_tx = tx_x.shape(0);
-  const std::int64_t n_rx = rx_x.shape(0);
+  g.tx_x = parse_coords(tx_x_obj, "tx_x");
+  g.tx_y = parse_coords(tx_y_obj, "tx_y");
+  g.rx_x = parse_coords(rx_x_obj, "rx_x");
+  g.rx_y = parse_coords(rx_y_obj, "rx_y");
+  if (g.tx_x.shape(0) != g.tx_y.shape(0)) throw py::value_error("tx_x and tx_y must have the same length");
+  if (g.rx_x.shape(0) != g.rx_y.shape(0)) throw py::value_error("rx_x and rx_y must have the same length");
+  g.n_tx = g.tx_x.shape(0);
+  g.n_rx = g.rx_x.shape(0);
 
   if (!(std::isfinite(step_m) && step_m > 0.0)) throw py::value_error("step_m must be finite and > 0");
-  const double diagonal =
-      std::hypot(static_cast<double>(cols - 1) * pixel_dx, static_cast<double>(rows - 1) * std::fabs(pixel_dy));
+  const double diagonal = std::hypot(static_cast<double>(g.cols - 1) * pixel_dx,
+                                     static_cast<double>(g.rows - 1) * std::fabs(pixel_dy));
   if (diagonal / step_m > kMaxSweepSamples) {
     throw py::value_error("step_m is too small: the array's diagonal would need more than 10000000 samples per path");
   }
 
-  bool pairs = false;
   if (pairing == "pairs") {
-    pairs = true;
+    g.pairs = true;
   } else if (pairing != "all") {
     throw py::value_error("pairing must be \"all\" or \"pairs\"");
   }
-  if (pairs && n_tx != n_rx) {
+  if (g.pairs && g.n_tx != g.n_rx) {
     throw py::value_error("pairing=\"pairs\" needs as many transmitters as receivers");
   }
-  if (!pairs && n_rx > 0 && n_tx > kMaxSweepPaths / n_rx) {
+  if (!g.pairs && g.n_rx > 0 && g.n_tx > kMaxSweepPaths / g.n_rx) {
     std::ostringstream oss;
-    oss << "too many paths: " << n_tx << " x " << n_rx << " = " << std::fixed << std::setprecision(0)
-        << static_cast<double>(n_tx) * static_cast<double>(n_rx) << " is more than the limit of 50000000 per call";
+    oss << "too many paths: " << g.n_tx << " x " << g.n_rx << " = " << std::fixed << std::setprecision(0)
+        << static_cast<double>(g.n_tx) * static_cast<double>(g.n_rx)
+        << " is more than the limit of 50000000 per call";
     throw py::value_error(oss.str());
   }
-  if (pairs && n_tx > kMaxSweepPaths) {
-    throw py::value_error("too many paths: " + std::to_string(n_tx) + " is more than the limit of 50000000 per call");
+  if (g.pairs && g.n_tx > kMaxSweepPaths) {
+    throw py::value_error("too many paths: " + std::to_string(g.n_tx) + " is more than the limit of 50000000 per call");
   }
-  const std::int64_t n = pairs ? n_tx : n_tx * n_rx;
+  g.n = g.pairs ? g.n_tx : g.n_tx * g.n_rx;
+  return g;
+}
 
-  HeightArg tx = parse_height(tx_obj, static_cast<py::ssize_t>(n_tx), "tx_height_m", pairs ? "path" : "transmitter");
-  HeightArg rx = parse_height(rx_obj, static_cast<py::ssize_t>(n_rx), "rx_height_m", pairs ? "path" : "receiver");
-  validate_radio_common(freq_mhz, polarization, climate, eps, sgm, ens0, mdvar);
-  validate_cr_percentages(confidence, reliability);
-  if (threads < 0) throw py::value_error("threads must be >= 0");
-  const int nthreads = topohat::resolve_threads(threads);
-
-  std::vector<py::ssize_t> shape;
-  if (pairs) {
-    shape = {static_cast<py::ssize_t>(n)};
-  } else {
-    shape = {static_cast<py::ssize_t>(n_tx), static_cast<py::ssize_t>(n_rx)};
-  }
-  py::array_t<double> loss_db(shape);
-  py::array_t<std::uint32_t> warnings(shape);
-  py::array_t<std::uint8_t> mode(shape);
-  py::array_t<std::int32_t> errors(shape);
-
+// Fills the geometry part of a sweep input. The arrays in g and in the height arguments must outlive the sweep.
+topohat::SweepInput make_sweep_input(const SweepGeometry &g, double origin_x, double origin_y, double pixel_dx,
+                                     double pixel_dy, double step_m, const HeightArg &tx, const HeightArg &rx) {
   topohat::SweepInput in{};
-  in.grid = topohat::Grid{elevation.data(), rows, cols, origin_x, origin_y, pixel_dx, pixel_dy};
-  in.tx_x = n_tx > 0 ? tx_x.data() : nullptr;
-  in.tx_y = n_tx > 0 ? tx_y.data() : nullptr;
-  in.n_tx = n_tx;
-  in.rx_x = n_rx > 0 ? rx_x.data() : nullptr;
-  in.rx_y = n_rx > 0 ? rx_y.data() : nullptr;
-  in.n_rx = n_rx;
-  in.pairs = pairs;
+  in.grid = topohat::Grid{g.elevation.data(), g.rows, g.cols, origin_x, origin_y, pixel_dx, pixel_dy};
+  in.tx_x = g.n_tx > 0 ? g.tx_x.data() : nullptr;
+  in.tx_y = g.n_tx > 0 ? g.tx_y.data() : nullptr;
+  in.n_tx = g.n_tx;
+  in.rx_x = g.n_rx > 0 ? g.rx_x.data() : nullptr;
+  in.rx_y = g.n_rx > 0 ? g.rx_y.data() : nullptr;
+  in.n_rx = g.n_rx;
+  in.pairs = g.pairs;
   in.step_m = step_m;
   in.tx_heights = tx.per_path ? tx.arr.data() : nullptr;
   in.tx_height_scalar = tx.scalar;
   in.rx_heights = rx.per_path ? rx.arr.data() : nullptr;
   in.rx_height_scalar = rx.scalar;
-  const topohat::BatchOutput out{n > 0 ? loss_db.mutable_data() : nullptr, n > 0 ? warnings.mutable_data() : nullptr,
-                                 n > 0 ? mode.mutable_data() : nullptr, n > 0 ? errors.mutable_data() : nullptr};
+  return in;
+}
+
+// The four result arrays of a sweep: shape (n_tx, n_rx) for "all", (n,) for "pairs".
+struct SweepResultArrays {
+  py::array_t<double> loss_db;
+  py::array_t<std::uint32_t> warnings;
+  py::array_t<std::uint8_t> mode;
+  py::array_t<std::int32_t> errors;
+
+  explicit SweepResultArrays(const SweepGeometry &g) {
+    std::vector<py::ssize_t> shape;
+    if (g.pairs) {
+      shape = {static_cast<py::ssize_t>(g.n)};
+    } else {
+      shape = {static_cast<py::ssize_t>(g.n_tx), static_cast<py::ssize_t>(g.n_rx)};
+    }
+    loss_db = py::array_t<double>(shape);
+    warnings = py::array_t<std::uint32_t>(shape);
+    mode = py::array_t<std::uint8_t>(shape);
+    errors = py::array_t<std::int32_t>(shape);
+  }
+  topohat::BatchOutput output(std::int64_t n) {
+    return topohat::BatchOutput{n > 0 ? loss_db.mutable_data() : nullptr, n > 0 ? warnings.mutable_data() : nullptr,
+                                n > 0 ? mode.mutable_data() : nullptr, n > 0 ? errors.mutable_data() : nullptr};
+  }
+  py::object to_batch_result() {
+    py::object cls = py::module_::import("itm_pybind._types").attr("BatchResult");
+    return cls(loss_db, warnings, mode, errors);
+  }
+};
+
+py::object itm_sweep_impl(const py::object &elevation_obj, double origin_x, double origin_y, double pixel_dx,
+                          double pixel_dy, const py::object &tx_x_obj, const py::object &tx_y_obj,
+                          const py::object &rx_x_obj, const py::object &rx_y_obj, double step_m,
+                          const py::object &tx_obj, const py::object &rx_obj, double freq_mhz, int polarization,
+                          int climate, double eps, double sgm, double ens0, int mdvar, double confidence,
+                          double reliability, const std::string &pairing, int threads) {
+  const SweepGeometry g = parse_sweep_geometry(elevation_obj, origin_x, origin_y, pixel_dx, pixel_dy, tx_x_obj, tx_y_obj,
+                                               rx_x_obj, rx_y_obj, step_m, pairing);
+  HeightArg tx = parse_height(tx_obj, static_cast<py::ssize_t>(g.n_tx), "tx_height_m", g.pairs ? "path" : "transmitter");
+  HeightArg rx = parse_height(rx_obj, static_cast<py::ssize_t>(g.n_rx), "rx_height_m", g.pairs ? "path" : "receiver");
+  validate_radio_common(freq_mhz, polarization, climate, eps, sgm, ens0, mdvar);
+  validate_cr_percentages(confidence, reliability);
+  if (threads < 0) throw py::value_error("threads must be >= 0");
+  const int nthreads = topohat::resolve_threads(threads);
+
+  SweepResultArrays res(g);
+  const topohat::SweepInput in = make_sweep_input(g, origin_x, origin_y, pixel_dx, pixel_dy, step_m, tx, rx);
+  const topohat::BatchOutput out = res.output(g.n);
   const topohat::RadioParams rp{freq_mhz, polarization, climate, eps, sgm, ens0, mdvar, confidence, reliability};
   {
     // elevation, the coordinate arrays and the height arrays stay referenced by the locals above until this ends.
     py::gil_scoped_release release;
     topohat::p2p_cr_sweep(in, rp, nthreads, out);
   }
-  py::object cls = py::module_::import("itm_pybind._types").attr("BatchResult");
-  return cls(loss_db, warnings, mode, errors);
+  return res.to_batch_result();
+}
+
+// A clutter or zone argument: None, or a numeric array of the elevation's shape.
+template <typename Array>
+Array parse_grid_layer(const py::object &obj, const char *name, const SweepGeometry &g) {
+  Array a;
+  if (obj.is_none()) return a;
+  reject_non_numeric(obj, name);
+  a = Array::ensure(obj);
+  if (!a) throw py::type_error(std::string(name) + " must be a 2-D array of numbers");
+  if (a.ndim() != 2 || a.shape(0) != g.rows || a.shape(1) != g.cols) {
+    throw py::value_error(std::string(name) + " must have the same shape as elevation");
+  }
+  return a;
+}
+
+using DoubleGrid = py::array_t<double, py::array::c_style | py::array::forcecast>;
+
+py::object p1812_sweep_impl(const py::object &elevation_obj, double origin_x, double origin_y, double pixel_dx,
+                            double pixel_dy, const py::object &tx_x_obj, const py::object &tx_y_obj,
+                            const py::object &rx_x_obj, const py::object &rx_y_obj, double step_m,
+                            const py::object &tx_obj, const py::object &rx_obj, double freq_ghz, double p_pct,
+                            int polarization, double dn, double n0, double phi_path_deg,
+                            const py::object &clutter_obj, const py::object &zone_obj, double pl_pct, double sigma_l_db,
+                            double dct_km, double dcr_km, const std::string &pairing, int threads) {
+  const SweepGeometry g = parse_sweep_geometry(elevation_obj, origin_x, origin_y, pixel_dx, pixel_dy, tx_x_obj, tx_y_obj,
+                                               rx_x_obj, rx_y_obj, step_m, pairing);
+  HeightArg tx = parse_height(tx_obj, static_cast<py::ssize_t>(g.n_tx), "tx_height_m", g.pairs ? "path" : "transmitter",
+                              1.0, "[1, 3000] meters");
+  HeightArg rx = parse_height(rx_obj, static_cast<py::ssize_t>(g.n_rx), "rx_height_m", g.pairs ? "path" : "receiver",
+                              1.0, "[1, 3000] meters");
+  // Unlike elevation, an infinite clutter height is not refused here: the paths that sample it get 2006.
+  const FloatGrid clutter = parse_grid_layer<FloatGrid>(clutter_obj, "clutter_height", g);
+  const DoubleGrid zone_in = parse_grid_layer<DoubleGrid>(zone_obj, "zone", g);
+  require_p1812_scalars(freq_ghz, p_pct, pl_pct, sigma_l_db, dn, n0, phi_path_deg, dct_km, dcr_km);
+  if (polarization != 0 && polarization != 1) {
+    throw py::value_error("polarization must be 0 (horizontal) or 1 (vertical)");
+  }
+  if (threads < 0) throw py::value_error("threads must be >= 0");
+  const int nthreads = topohat::resolve_threads(threads);
+
+  // The zone buffer the core reads: 1, 3 and 4 stay, NaN is "missing", everything else is "invalid".
+  std::vector<std::uint8_t> zone;
+  if (zone_in.size() > 0) {
+    zone.resize(static_cast<std::size_t>(zone_in.size()));
+    const double *zp = zone_in.data();
+    for (std::size_t i = 0; i < zone.size(); ++i) {
+      const double v = zp[i];
+      if (v == 1.0 || v == 3.0 || v == 4.0) {
+        zone[i] = static_cast<std::uint8_t>(v);
+      } else if (std::isnan(v)) {
+        zone[i] = topohat::kZoneMissing;
+      } else {
+        zone[i] = topohat::kZoneInvalid;
+      }
+    }
+  }
+
+  SweepResultArrays res(g);
+  topohat::P1812SweepInput in{};
+  in.geo = make_sweep_input(g, origin_x, origin_y, pixel_dx, pixel_dy, step_m, tx, rx);
+  in.clutter = clutter.size() > 0 ? clutter.data() : nullptr;
+  in.zone = zone.empty() ? nullptr : zone.data();
+  const topohat::BatchOutput out = res.output(g.n);
+  const topohat::P1812Params prm{freq_ghz, p_pct, dn, n0, phi_path_deg, dct_km, dcr_km, pl_pct, sigma_l_db, polarization};
+  {
+    // elevation, clutter, the zone buffer, the coordinate arrays and the height arrays stay alive until this ends.
+    py::gil_scoped_release release;
+    topohat::p1812_sweep(in, prm, nthreads, out);
+  }
+  return res.to_batch_result();
 }
 
 py::tuple warning_names_tuple(long long mask) {
@@ -943,4 +1064,37 @@ PYBIND11_MODULE(_native, m) {
       py::arg("freq_ghz"), py::arg("p_pct"), py::arg("tx_height_m"), py::arg("rx_height_m"), py::arg("polarization"),
       py::arg("dn"), py::arg("n0"), py::arg("phi_path_deg"), py::arg("pl_pct") = 50.0, py::arg("sigma_l_db") = 0.0,
       py::arg("dct_km") = 500.0, py::arg("dcr_km") = 500.0);
+
+  m.def(
+      "p1812_sweep",
+      [](py::object elevation, double origin_x, double origin_y, double pixel_dx, double pixel_dy, py::object tx_x,
+         py::object tx_y, py::object rx_x, py::object rx_y, double step_m, py::object tx_height_m,
+         py::object rx_height_m, double freq_ghz, double p_pct, int polarization, double dn, double n0,
+         double phi_path_deg, py::object clutter_height, py::object zone, double pl_pct, double sigma_l_db,
+         double dct_km, double dcr_km, const std::string &pairing, int threads) {
+        return p1812_sweep_impl(elevation, origin_x, origin_y, pixel_dx, pixel_dy, tx_x, tx_y, rx_x, rx_y, step_m,
+                                tx_height_m, rx_height_m, freq_ghz, p_pct, polarization, dn, n0, phi_path_deg,
+                                clutter_height, zone, pl_pct, sigma_l_db, dct_km, dcr_km, pairing, threads);
+      },
+      "Basic transmission loss (ITU-R P.1812-8, Section 4) of every path between transmitters and receivers over\n"
+      "an elevation array, on several threads, with the GIL released.\n"
+      "The grid, coordinates, step_m, pairing, path limit and threads work as in itm_sweep, with one difference:\n"
+      "a path always has at least 2 steps (3 samples). Elevation is bilinear between pixel centres.\n"
+      "clutter_height (m, rounded to float32) and zone must have the shape of elevation; None means all zeros and\n"
+      "all inland. Zone holds 1 (sea), 3 (coastal land) or 4 (inland); NaN means missing and any other value is\n"
+      "invalid. Clutter height and zone are read from the pixel nearest to each sample (halves round away from\n"
+      "zero); a clutter height must be in [0, 100] m.\n"
+      "tx_height_m and rx_height_m (m, in [1, 3000]) are one number, or one value per transmitter or receiver\n"
+      "(per path for \"pairs\"). freq_ghz is in GHz; polarization is 0 (horizontal) or 1 (vertical).\n"
+      "Returns BatchResult(loss_db, warnings, mode, errors): loss_db is the basic transmission loss, mode is the\n"
+      "path type (1 line of sight, 2 transhorizon) and warnings is 0. A bad path does not raise: its loss_db is\n"
+      "NaN and its code is in errors (0 means good): 2000 (no terrain, clutter height or zone along the path),\n"
+      "2001 (path under 1 m), 1000 and 1001 (terminal height out of range), 2004, 2005 (invalid zone) and 2006\n"
+      "(invalid clutter height). Errors in the shared arguments raise ValueError or TypeError.",
+      py::arg("elevation"), py::arg("origin_x"), py::arg("origin_y"), py::arg("pixel_dx"), py::arg("pixel_dy"),
+      py::arg("tx_x"), py::arg("tx_y"), py::arg("rx_x"), py::arg("rx_y"), py::kw_only(), py::arg("step_m"),
+      py::arg("tx_height_m"), py::arg("rx_height_m"), py::arg("freq_ghz"), py::arg("p_pct"), py::arg("polarization"),
+      py::arg("dn"), py::arg("n0"), py::arg("phi_path_deg"), py::arg("clutter_height") = py::none(),
+      py::arg("zone") = py::none(), py::arg("pl_pct") = 50.0, py::arg("sigma_l_db") = 0.0,
+      py::arg("dct_km") = 500.0, py::arg("dcr_km") = 500.0, py::arg("pairing") = "all", py::arg("threads") = 0);
 }

@@ -28,7 +28,9 @@ def test_topo_hat_codes():
         itm_pybind.ERROR__NON_FINITE_ELEVATION,
         itm_pybind.ERROR__PROFILE_TOO_SHORT,
         itm_pybind.ERROR__NON_FINITE_RESULT,
-    ] == [2000, 2001, 2002, 2003, 2004]
+        itm_pybind.ERROR__INVALID_ZONE,
+        itm_pybind.ERROR__INVALID_CLUTTER_HEIGHT,
+    ] == [2000, 2001, 2002, 2003, 2004, 2005, 2006]
     assert itm_pybind.error_name(2003) == "ERROR__PROFILE_TOO_SHORT"
     assert itm_pybind.error_name(0) == "SUCCESS"
     assert itm_pybind.error_meaning(0) == "Successful execution"

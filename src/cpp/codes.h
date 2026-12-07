@@ -17,6 +17,8 @@ constexpr int kErrPathTooShort = 2001;
 constexpr int kErrNonFiniteElevation = 2002;
 constexpr int kErrProfileTooShort = 2003;
 constexpr int kErrNonFiniteResult = 2004;
+constexpr int kErrInvalidZone = 2005;
+constexpr int kErrInvalidClutterHeight = 2006;
 
 inline constexpr CodeInfo kErrors[] = {
     {1000, "ERROR__TX_TERMINAL_HEIGHT", "TX terminal height is out of range"},
@@ -51,6 +53,8 @@ inline constexpr CodeInfo kErrors[] = {
     {kErrProfileTooShort, "ERROR__PROFILE_TOO_SHORT", "The terrain profile has fewer than 2 samples"},
     {kErrNonFiniteResult, "ERROR__NON_FINITE_RESULT",
      "The model reported success but the loss is not a finite number"},
+    {kErrInvalidZone, "ERROR__INVALID_ZONE", "A zone value is not 1 (sea), 3 (coastal land) or 4 (inland)"},
+    {kErrInvalidClutterHeight, "ERROR__INVALID_CLUTTER_HEIGHT", "A clutter height is negative or above 100 m"},
 };
 
 inline constexpr CodeInfo kWarnings[] = {
